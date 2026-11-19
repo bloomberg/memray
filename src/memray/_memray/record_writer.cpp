@@ -53,6 +53,18 @@ getPythonAllocator()
     return PythonAllocatorType::PYTHONALLOCATOR_OTHER;
 }
 
+bool
+pythonAllocatorIsMimalloc()
+{
+#ifdef Py_GIL_DISABLED
+    return true;
+#else
+    auto allocator = getPythonAllocator();
+    return allocator == PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC
+           || allocator == PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC_DEBUG;
+#endif
+}
+
 RecordWriter::RecordWriter(std::unique_ptr<memray::io::Sink> sink)
 : d_sink(std::move(sink))
 {

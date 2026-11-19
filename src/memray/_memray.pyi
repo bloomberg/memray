@@ -245,7 +245,7 @@ class Tracker:
         native_traces: bool = ...,
         memory_interval_ms: int = ...,
         follow_fork: bool = ...,
-        trace_python_allocators: bool = ...,
+        trace_python_allocators: Optional[bool] = ...,
         file_format: FileFormat = ...,
         reference_tracking: bool = ...,
         track_object_lifetimes: bool = ...,
@@ -258,7 +258,7 @@ class Tracker:
         native_traces: bool = ...,
         memory_interval_ms: int = ...,
         follow_fork: bool = ...,
-        trace_python_allocators: bool = ...,
+        trace_python_allocators: Optional[bool] = ...,
         file_format: FileFormat = ...,
         reference_tracking: bool = ...,
     ) -> None: ...

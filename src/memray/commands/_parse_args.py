@@ -152,11 +152,15 @@ def _add_tracking_args(parser: argparse.ArgumentParser) -> None:
         help="Record allocations in child processes forked from the tracked script",
         default=False,
     )
+
+
+def add_trace_python_allocators_arg(parser: argparse.ArgumentParser) -> None:
+    """Add the `--[no-]trace-python-allocators` option."""
     parser.add_argument(
         "--trace-python-allocators",
-        action="store_true",
-        help="Record allocations made by the pymalloc allocator",
-        default=False,
+        action=argparse.BooleanOptionalAction,
+        help="Record allocations made by the Python allocator"
+        " (default: only if the Python allocator is mimalloc)",
     )
 
 
@@ -207,6 +211,7 @@ def prepare_run_parser(parser: argparse.ArgumentParser) -> None:
         type=int,
     )
     _add_tracking_args(parser)
+    add_trace_python_allocators_arg(parser)
     parser.add_argument(
         "-q",
         "--quiet",
@@ -439,6 +444,12 @@ def prepare_attach_parser(parser: argparse.ArgumentParser) -> None:
     )
 
     _add_tracking_args(parser)
+    parser.add_argument(
+        "--trace-python-allocators",
+        action="store_true",
+        help="Record allocations made by the pymalloc allocator",
+        default=False,
+    )
     _add_compression_args(parser)
 
     parser.add_argument(

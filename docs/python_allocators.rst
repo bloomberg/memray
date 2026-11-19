@@ -130,3 +130,14 @@ variable or execute Python with ``-Xdev``. Or, you can pass the
 ``pymalloc`` is still used, Memray sees every call to the ``pymalloc``
 allocator instead of only the ones where it needs to make a request to the
 system allocator.
+
+What about ``mimalloc``
+-----------------------
+
+Free-threaded builds of Python always use the ``mimalloc`` allocator, and
+Python 3.13+ can opt into it with ``PYTHONMALLOC=mimalloc``. ``mimalloc``
+reserves large regions of memory from the system up front and serves most
+requests from them, so Memray would miss most allocations if it only tracked
+calls to the system allocator. Because of this, ``memray run`` and
+``%%memray_flamegraph`` trace the Python allocators by default when
+``mimalloc`` is in use. Pass ``--no-trace-python-allocators`` to opt out.

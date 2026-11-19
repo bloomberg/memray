@@ -57,6 +57,9 @@ class RecordWriter
     bool inline writeIntegralDelta(T* prev, T new_val);
 };
 
+bool
+pythonAllocatorIsMimalloc();
+
 std::unique_ptr<RecordWriter>
 createRecordWriter(
         std::unique_ptr<memray::io::Sink> sink,

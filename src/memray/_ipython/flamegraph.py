@@ -16,6 +16,7 @@ from IPython.display import IFrame
 from IPython.display import display
 
 from memray import FileReader
+from memray.commands._parse_args import add_trace_python_allocators_arg
 from memray.commands.common import warn_if_not_enough_symbols
 from memray.reporters.flamegraph import FlameGraphReporter
 
@@ -62,12 +63,7 @@ def argument_parser() -> argparse.ArgumentParser:
         help="Record allocations in child processes forked from the tracked script",
         default=False,
     )
-    parser.add_argument(
-        "--trace-python-allocators",
-        action="store_true",
-        help="Record allocations made by the pymalloc allocator",
-        default=False,
-    )
+    add_trace_python_allocators_arg(parser)
     alloc_type_group = parser.add_mutually_exclusive_group()
     alloc_type_group.add_argument(
         "--leaks",
