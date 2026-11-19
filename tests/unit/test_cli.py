@@ -55,6 +55,7 @@ class TestRunSubCommand:
         tracker_mock.assert_called_with(
             destination=FileDestination("memray-foobar.0.bin", overwrite=False),
             native_traces=False,
+            trace_python_allocators=None,
         )
 
     def test_run_with_native_mode(
@@ -68,20 +69,25 @@ class TestRunSubCommand:
         tracker_mock.assert_called_with(
             destination=FileDestination("memray-foobar.0.bin", overwrite=False),
             native_traces=True,
+            trace_python_allocators=None,
         )
 
+    @pytest.mark.parametrize(
+        "flag, expected",
+        [("--trace-python-allocators", True), ("--no-trace-python-allocators", False)],
+    )
     def test_run_with_pymalloc_tracing(
-        self, getpid_mock, runpy_mock, tracker_mock, validate_mock
+        self, getpid_mock, runpy_mock, tracker_mock, validate_mock, flag, expected
     ):
         getpid_mock.return_value = 0
-        assert 0 == main(["run", "--trace-python-allocators", "-m", "foobar"])
+        assert 0 == main(["run", flag, "-m", "foobar"])
         runpy_mock.run_module.assert_called_with(
             "foobar", run_name="__main__", alter_sys=True
         )
         tracker_mock.assert_called_with(
             destination=FileDestination("memray-foobar.0.bin", overwrite=False),
             native_traces=False,
-            trace_python_allocators=True,
+            trace_python_allocators=expected,
         )
 
     def test_run_override_output(
@@ -94,6 +100,7 @@ class TestRunSubCommand:
         tracker_mock.assert_called_with(
             destination=FileDestination("my_output", overwrite=False),
             native_traces=False,
+            trace_python_allocators=None,
         )
 
     def test_run_overwrite_output_file(
@@ -106,6 +113,7 @@ class TestRunSubCommand:
         tracker_mock.assert_called_with(
             destination=FileDestination("my_output", overwrite=True),
             native_traces=False,
+            trace_python_allocators=None,
         )
 
     def test_run_buffered_file_io(
@@ -120,6 +128,7 @@ class TestRunSubCommand:
         tracker_mock.assert_called_with(
             destination=FileDestination("my_output", overwrite=False, buffered=True),
             native_traces=False,
+            trace_python_allocators=None,
         )
 
     def test_run_buffered_file_io_rejected_with_live(
@@ -180,6 +189,7 @@ class TestRunSubCommand:
                 "./directory/memray-foobar.py.0.bin", overwrite=False
             ),
             native_traces=False,
+            trace_python_allocators=None,
         )
 
     @patch("memray.commands.run.subprocess.Popen")
@@ -202,7 +212,7 @@ class TestRunSubCommand:
                 sys.executable,
                 "-c",
                 "from memray.commands.run import _child_process;"
-                "_child_process(1234,False,False,False,False,False,"
+                "_child_process(1234,False,None,False,False,False,"
                 "'./directory/foobar.py',['arg1', 'arg2'])",
             ],
             stderr=ANY,
@@ -270,6 +280,7 @@ class TestRunSubCommand:
         tracker_mock.assert_called_with(
             destination=SocketDestination(server_port=1234, address="127.0.0.1"),
             native_traces=False,
+            trace_python_allocators=None,
         )
 
     def test_run_with_live_remote_and_live_port(
@@ -293,6 +304,7 @@ class TestRunSubCommand:
         tracker_mock.assert_called_with(
             destination=SocketDestination(server_port=1111, address="127.0.0.1"),
             native_traces=False,
+            trace_python_allocators=None,
         )
 
     def test_run_with_live_port_but_not_live_remote(
@@ -319,6 +331,7 @@ class TestRunSubCommand:
         tracker_mock.assert_called_with(
             destination=FileDestination("memray-foobar.0.bin", overwrite=False),
             native_traces=False,
+            trace_python_allocators=None,
             follow_fork=True,
         )
 

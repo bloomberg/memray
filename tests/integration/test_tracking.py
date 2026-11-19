@@ -1772,7 +1772,7 @@ class TestHeader:
             from memray._test import MemoryAllocator
             allocator = MemoryAllocator()
 
-            with Tracker('{output}'):
+            with Tracker('{output}', trace_python_allocators=None):
                 allocator.valloc(1024)
                 allocator.free()
             """
@@ -1785,6 +1785,7 @@ class TestHeader:
 
         # THEN
         assert metadata.python_allocator == allocator_name
+        assert metadata.trace_python_allocators == allocator.startswith("mimalloc")
 
 
 def test_pymalloc_with_python_stack_traces(tmp_path):

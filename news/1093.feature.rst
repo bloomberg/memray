@@ -1,0 +1,1 @@
+``memray run`` and ``%%memray_flamegraph`` now trace Python allocators by default when the Python allocator is mimalloc, as on free-threaded builds, since most allocations are otherwise missed. Use ``--no-trace-python-allocators`` to opt out.
