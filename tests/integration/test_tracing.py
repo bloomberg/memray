@@ -13,11 +13,12 @@ from memray._test import MemoryAllocator
 from memray._test import _cython_nested_allocation
 from memray._test import allocate_without_gil_held
 from memray._test import function_caller
+from tests.utils import tagged_line
 
 
 def alloc_func3(allocator):
     x = 1
-    allocator.valloc(123456)
+    allocator.valloc(123456)  # LINETAG: alloc_func3
     x = 2
     allocator.free()
     x = 3
@@ -26,14 +27,14 @@ def alloc_func3(allocator):
 
 def alloc_func2(allocator):
     y = 1
-    alloc_func3(allocator)
+    alloc_func3(allocator)  # LINETAG: alloc_func2
     y = 2
     return y
 
 
 def alloc_func1(allocator):
     z = 1
-    alloc_func2(allocator)
+    alloc_func2(allocator)  # LINETAG: alloc_func1
     z = 2
     return z
 
@@ -46,7 +47,7 @@ def test_traceback(tmpdir):
     # WHEN
 
     with Tracker(output):
-        alloc_func1(allocator)
+        alloc_func1(allocator)  # LINETAG: test_traceback
     records = list(FileReader(output).get_allocation_records())
 
     # THEN
@@ -56,10 +57,10 @@ def test_traceback(tmpdir):
     (alloc,) = allocs
     traceback = list(alloc.stack_trace())
     assert traceback[-4:] == [
-        ("alloc_func3", __file__, 20),
-        ("alloc_func2", __file__, 29),
-        ("alloc_func1", __file__, 36),
-        ("test_traceback", __file__, 49),
+        ("alloc_func3", __file__, tagged_line("alloc_func3")),
+        ("alloc_func2", __file__, tagged_line("alloc_func2")),
+        ("alloc_func1", __file__, tagged_line("alloc_func1")),
+        ("test_traceback", __file__, tagged_line("test_traceback")),
     ]
     frees = [
         record
@@ -80,7 +81,7 @@ def test_traceback_for_high_watermark(tmpdir):
     # WHEN
 
     with Tracker(output):
-        alloc_func1(allocator)
+        alloc_func1(allocator)  # LINETAG: test_traceback_for_high_watermark
     records = list(FileReader(output).get_high_watermark_allocation_records())
 
     # THEN
@@ -90,10 +91,14 @@ def test_traceback_for_high_watermark(tmpdir):
     (alloc,) = allocs
     traceback = list(alloc.stack_trace())
     assert traceback[-4:] == [
-        ("alloc_func3", __file__, 20),
-        ("alloc_func2", __file__, 29),
-        ("alloc_func1", __file__, 36),
-        ("test_traceback_for_high_watermark", __file__, 83),
+        ("alloc_func3", __file__, tagged_line("alloc_func3")),
+        ("alloc_func2", __file__, tagged_line("alloc_func2")),
+        ("alloc_func1", __file__, tagged_line("alloc_func1")),
+        (
+            "test_traceback_for_high_watermark",
+            __file__,
+            tagged_line("test_traceback_for_high_watermark"),
+        ),
     ]
 
 
@@ -131,7 +136,7 @@ def test_cython_traceback(tmpdir):
     # WHEN
 
     with Tracker(output):
-        _cython_nested_allocation(allocator.valloc, 1234)
+        _cython_nested_allocation(allocator.valloc, 1234)  # LINETAG: cython_alloc
     allocator.free()
     records = list(FileReader(output).get_allocation_records())
 
@@ -142,14 +147,16 @@ def test_cython_traceback(tmpdir):
     alloc1, alloc2 = allocs
 
     traceback = list(alloc1.stack_trace())
+    # MemoryAllocator.valloc's body is the line right after its `def`.
+    valloc_line = MemoryAllocator.valloc.__code__.co_firstlineno + 1
     assert traceback == [
-        ("valloc", sys.modules["memray._test"].__file__, 50),
-        ("test_cython_traceback", __file__, 134),
+        ("valloc", sys.modules["memray._test"].__file__, valloc_line),
+        ("test_cython_traceback", __file__, tagged_line("cython_alloc")),
     ]
 
     traceback = list(alloc2.stack_trace())
     assert traceback == [
-        ("test_cython_traceback", __file__, 134),
+        ("test_cython_traceback", __file__, tagged_line("cython_alloc")),
     ]
 
     frees = [

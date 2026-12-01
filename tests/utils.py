@@ -1,6 +1,8 @@
 """Utilities / Helpers for writing tests."""
 
 import asyncio
+import functools
+import re
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -11,6 +13,34 @@ from typing import Tuple
 import pytest
 
 from memray import AllocatorType
+
+_LINE_TAG_RE = re.compile(r"#\s*LINETAG:\s*(\w+)")
+
+
+@functools.lru_cache(maxsize=None)
+def _tagged_lines(path):
+    tags = {}
+    with open(path) as f:
+        for lineno, text in enumerate(f, 1):
+            for tag in _LINE_TAG_RE.findall(text):
+                if tag in tags:
+                    raise ValueError(f"duplicate line tag {tag!r} in {path}")
+                tags[tag] = lineno
+    return tags
+
+
+def tagged_line(tag):
+    """Return the number of the line marked with a ``# LINETAG: <tag>`` comment.
+
+    This lets tests assert on exact line numbers in stack traces without
+    hardcoding numbers that break whenever unrelated lines are added or removed.
+    The file containing the calling function is scanned to find the tagged line.
+    """
+    path = sys._getframe(1).f_code.co_filename
+    tags = _tagged_lines(path)
+    if tag not in tags:
+        raise KeyError(f"no '# LINETAG: {tag}' tag found in {path}")
+    return tags[tag]
 
 
 def filter_relevant_allocations(records, ranged=False):

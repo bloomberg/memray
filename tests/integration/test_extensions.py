@@ -10,6 +10,7 @@ from memray import AllocatorType
 from memray import FileReader
 from memray import Tracker
 from memray._test import MemoryAllocator
+from tests.utils import tagged_line
 
 HERE = Path(__file__).parent
 TEST_MULTITHREADED_EXTENSION = HERE / "multithreaded_extension"
@@ -80,7 +81,7 @@ def test_misbehaving_extension(tmpdir, monkeypatch):
 
     def allocating_function():  # pragma: no cover
         allocator = MemoryAllocator()
-        allocator.valloc(1234)
+        allocator.valloc(1234)  # LINETAG: misbehaving_valloc
         allocator.free()
 
     # WHEN
@@ -108,7 +109,7 @@ def test_misbehaving_extension(tmpdir, monkeypatch):
     func, filename, line = bottom_frame
     assert func == "allocating_function"
     assert filename.endswith(__file__)
-    assert line == 83
+    assert line == tagged_line("misbehaving_valloc")
 
     frees = [
         event
@@ -151,8 +152,8 @@ def test_extension_that_uses_pygilstate_ensure(tmpdir, monkeypatch):
 
         allocator = MemoryAllocator()
         with Tracker(output):
-            foo1()
-            allocator.valloc(1234)
+            foo1()  # LINETAG: pygilstate_foo1
+            allocator.valloc(1234)  # LINETAG: pygilstate_valloc
             allocator.free()
 
     # THEN
@@ -171,7 +172,7 @@ def test_extension_that_uses_pygilstate_ensure(tmpdir, monkeypatch):
     func, filename, line = bottom_frame
     assert func == "test_extension_that_uses_pygilstate_ensure"
     assert filename.endswith(__file__)
-    assert line == 154
+    assert line == tagged_line("pygilstate_foo1")
 
     # We should have 2 frames here: this function calling `allocator.valloc`,
     # and `allocator.valloc` calling the C `valloc`.
@@ -186,7 +187,7 @@ def test_extension_that_uses_pygilstate_ensure(tmpdir, monkeypatch):
     func, filename, line = caller
     assert func == "test_extension_that_uses_pygilstate_ensure"
     assert filename.endswith(__file__)
-    assert line == 155
+    assert line == tagged_line("pygilstate_valloc")
 
     frees = [
         event
@@ -223,7 +224,7 @@ def test_native_dlopen(tmpdir, monkeypatch):
         from misbehaving import dlopen_self  # type: ignore
 
         with Tracker(output):
-            dlopen_self(allocating_function)
+            dlopen_self(allocating_function)  # LINETAG: dlopen_self
 
     # THEN
     allocations = list(FileReader(output).get_allocation_records())
@@ -242,7 +243,7 @@ def test_native_dlopen(tmpdir, monkeypatch):
     func, filename, line = bottom_frame
     assert func == "test_native_dlopen"
     assert filename.endswith(__file__)
-    assert line == 226
+    assert line == tagged_line("dlopen_self")
 
     frees = [
         event
