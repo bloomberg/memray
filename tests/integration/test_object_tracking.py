@@ -5,6 +5,7 @@ import pytest
 
 from memray import FileReader
 from memray import Tracker
+from tests.utils import tagged_line
 
 # Define a decorator for tests that require Python 3.13+
 requires_at_least_py313 = pytest.mark.skipif(
@@ -197,7 +198,7 @@ def test_track_object_lifetimes_with_stack_trace(tmp_path):
 
     # WHEN
     with Tracker(output, track_object_lifetimes=True) as tracker:
-        obj = MyClass("test_object")
+        obj = MyClass("test_object")  # LINETAG: lifetime_obj
         obj_id = id(obj)
 
     # THEN
@@ -228,7 +229,7 @@ def test_track_object_lifetimes_with_stack_trace(tmp_path):
     assert stack_trace[0] == (
         "test_track_object_lifetimes_with_stack_trace",
         __file__,
-        200,
+        tagged_line("lifetime_obj"),
     )
 
     # Check that we can get native stack trace too
@@ -239,7 +240,11 @@ def test_track_object_lifetimes_with_stack_trace(tmp_path):
     python_stack_trace = tracked_obj.stack_trace()
     assert python_stack_trace is not None, "Python stack trace should be available"
     assert python_stack_trace == [
-        ("test_track_object_lifetimes_with_stack_trace", __file__, 200)
+        (
+            "test_track_object_lifetimes_with_stack_trace",
+            __file__,
+            tagged_line("lifetime_obj"),
+        )
     ]
 
 
@@ -343,7 +348,7 @@ def test_object_stack_trace_with_native_traces(tmp_path):
 
     # WHEN
     with Tracker(output, native_traces=True, track_object_lifetimes=True) as tracker:
-        obj = MyClass("test_object")
+        obj = MyClass("test_object")  # LINETAG: native_obj
         obj_id = id(obj)
 
     # THEN
@@ -366,7 +371,11 @@ def test_object_stack_trace_with_native_traces(tmp_path):
     tracked_obj = created_objects[obj_id]
 
     # Get stack trace for the object
-    expected_stack_trace = ("test_object_stack_trace_with_native_traces", __file__, 346)
+    expected_stack_trace = (
+        "test_object_stack_trace_with_native_traces",
+        __file__,
+        tagged_line("native_obj"),
+    )
 
     stack_trace = tracked_obj.hybrid_stack_trace()
     assert stack_trace is not None, "Stack trace should be available for the object"
