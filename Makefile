@@ -128,7 +128,7 @@ ccoverage:  ## Run the test suite, with C++ code coverage
 	$(MAKE) clean
 	CFLAGS="$(CFLAGS) -O0 -pg --coverage" CXXFLAGS="$(CXXFLAGS) -O0 -pg --coverage" $(MAKE) build
 	$(MAKE) check
-	gcov -i build/CMakeFiles/_memray.dir/src/memray/_memray/*.gcno -d
+	gcov -i build/CMakeFiles/_memray_objects.dir/src/memray/_memray/*.gcno -d
 	lcov --capture --directory .  --output-file cppcoverage.lcov
 	lcov --extract cppcoverage.lcov '*/src/memray/_memray/*' --output-file cppcoverage.lcov
 	genhtml *coverage.lcov --branch-coverage --output-directory memray-coverage

@@ -122,7 +122,10 @@ add_custom_command(
     DEPENDS ${CMAKE_SOURCE_DIR}/src/memray/_memray.pyx
     VERBATIM
 )
-python_add_library(_memray MODULE WITH_SOABI
+
+# Compile _memray's sources into an object library that doesn't depend on
+# libbacktrace, letting them compile in parallel with libbacktrace.
+add_library(_memray_objects OBJECT
     src/memray/_memray/compat.cpp
     src/memray/_memray/hooks.cpp
     src/memray/_memray/tracking_api.cpp
@@ -139,13 +142,25 @@ python_add_library(_memray MODULE WITH_SOABI
     src/memray/_memray/native_resolver.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/_memray.cpp
 )
-
-target_include_directories(_memray PRIVATE
+# Use libbacktrace's headers from its source directory rather than from its
+# install directory. They're identical, and this enables parallel compilation.
+target_include_directories(_memray_objects PRIVATE
     ${CMAKE_SOURCE_DIR}/src/memray/_memray
-    ${LIBBACKTRACE_INCLUDE_DIR}
+    ${CMAKE_SOURCE_DIR}/src/vendor
     ${LZ4_INCLUDE_DIRS}
     ${UNWIND_INCLUDE_DIRS}
     ${DEBUGINFOD_INCLUDE_DIRS}
+)
+target_compile_options(_memray_objects PRIVATE
+    ${LZ4_CFLAGS}
+    ${UNWIND_CFLAGS}
+    ${DEBUGINFOD_CFLAGS}
+)
+set_target_properties(_memray_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(_memray_objects PRIVATE Python::Module)
+
+python_add_library(_memray MODULE WITH_SOABI
+    $<TARGET_OBJECTS:_memray_objects>
 )
 target_link_libraries(_memray PRIVATE
     ${LIBBACKTRACE_LIB_DIR}/libbacktrace.a
@@ -163,11 +178,6 @@ target_link_options(_memray PRIVATE
     ${LZ4_LDFLAGS}
     ${UNWIND_LDFLAGS}
     ${DEBUGINFOD_LDFLAGS}
-)
-target_compile_options(_memray PRIVATE
-    ${LZ4_CFLAGS}
-    ${UNWIND_CFLAGS}
-    ${DEBUGINFOD_CFLAGS}
 )
 add_dependencies(_memray libbacktrace)
 
