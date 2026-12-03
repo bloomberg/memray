@@ -21,6 +21,14 @@ from memray.commands.transform import TransformCommand
 from memray.commands.tree import TreeCommand
 
 
+@pytest.fixture(autouse=True)
+def restore_sys_argv_and_path(monkeypatch):
+    # `memray run` executes the tracked script in-process, so it rebinds
+    # sys.argv and mutates sys.path[0]. Don't let that leak between tests.
+    monkeypatch.setattr(sys, "argv", sys.argv[:])
+    monkeypatch.setattr(sys, "path", sys.path[:])
+
+
 def test_no_args_passed(capsys):
     with pytest.raises(SystemExit):
         main([])
@@ -192,11 +200,14 @@ class TestRunSubCommand:
         runpy_mock,
         tracker_mock,
         validate_mock,
+        monkeypatch,
     ):
         getpid_mock.return_value = 0
         popen_mock().__enter__().returncode = 0
+        argv = ["run", "--live", "./directory/foobar.py", "arg1", "arg2"]
+        monkeypatch.setattr(sys, "argv", ["/path/to/memray", *argv])
         with patch("memray.commands.run._get_free_port", return_value=1234):
-            assert 0 == main(["run", "--live", "./directory/foobar.py", "arg1", "arg2"])
+            assert 0 == main(argv)
         popen_mock.assert_called_with(
             [
                 sys.executable,
@@ -211,7 +222,7 @@ class TestRunSubCommand:
         )
         live_command_mock().start_live_interface.assert_called_with(
             1234,
-            cmdline_override="./directory/foobar.py arg1 arg2",
+            cmdline_override="/path/to/memray run --live ./directory/foobar.py arg1 arg2",
         )
 
     @patch("memray.commands.run.subprocess.Popen")
@@ -224,20 +235,21 @@ class TestRunSubCommand:
         runpy_mock,
         tracker_mock,
         validate_mock,
+        monkeypatch,
     ):
         getpid_mock.return_value = 0
         popen_mock().__enter__().returncode = 0
+        argv = [
+            "run",
+            "--live",
+            "--trace-python-allocators",
+            "./directory/foobar.py",
+            "arg1",
+            "arg2",
+        ]
+        monkeypatch.setattr(sys, "argv", ["/path/to/memray", *argv])
         with patch("memray.commands.run._get_free_port", return_value=1234):
-            assert 0 == main(
-                [
-                    "run",
-                    "--live",
-                    "--trace-python-allocators",
-                    "./directory/foobar.py",
-                    "arg1",
-                    "arg2",
-                ]
-            )
+            assert 0 == main(argv)
         popen_mock.assert_called_with(
             [
                 sys.executable,
@@ -252,7 +264,10 @@ class TestRunSubCommand:
         )
         live_command_mock().start_live_interface.assert_called_with(
             1234,
-            cmdline_override="./directory/foobar.py arg1 arg2",
+            cmdline_override=(
+                "/path/to/memray run --live --trace-python-allocators"
+                " ./directory/foobar.py arg1 arg2"
+            ),
         )
 
     def test_run_with_live_remote(
