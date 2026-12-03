@@ -32,9 +32,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Create virtual environment
+        run: |
+          uv venv --seed --python "${PYTHON}" /tmp/coverage-venv
       - name: Set up dependencies
         run: |
-          sudo add-apt-repository ppa:deadsnakes/ppa
           sudo apt-get update
           sudo apt-get install -qy \
             pkg-config \
@@ -44,13 +48,7 @@ jobs:
             gdb \
             lcov \
             libdw-dev \
-            libelf-dev \
-            ${PYTHON}-dev \
-            ${PYTHON}-dbg \
-            ${PYTHON}-venv
-      - name: Create a virtualenv
-        run: |
-          ${PYTHON} -m venv /tmp/coverage-venv
+            libelf-dev
       - name: Set up PATH
         run: |
           echo /tmp/coverage-venv/bin >>"$GITHUB_PATH"
