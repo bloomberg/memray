@@ -5,6 +5,7 @@ import os
 import platform
 import pty
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -115,6 +116,25 @@ def _wait_until_process_blocks(pid: int) -> None:
         if current_syscall.strip() in syscalls_to_wait:
             return
         time.sleep(0.1)
+
+
+def _read_until(fd: int, needle: str, timeout: float) -> str:
+    """Read from a pipe until `needle` appears, EOF is reached, or time is up.
+
+    This reads from the file descriptor directly, as `Popen.communicate` does,
+    so it's safe to call `communicate` afterwards to collect the rest.
+    """
+    deadline = time.monotonic() + timeout
+    data = b""
+    while needle.encode() not in data:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            break
+        chunk = os.read(fd, 4096)
+        if not chunk:
+            break
+        data += chunk
+    return data.decode("ascii")
 
 
 def generate_sample_results(
@@ -1746,8 +1766,10 @@ class TestLiveRemoteSubcommand:
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
 
+        # `memray run` runs the script in-process, so the script keeps running
+        # (and being tracked) until we close the server's stdin.
         test_file = tmp_path / "test.py"
-        test_file.write_text("import time; time.sleep(3)")
+        test_file.write_text("import sys; sys.stdin.read()")
 
         server = subprocess.Popen(
             [
@@ -1761,6 +1783,7 @@ class TestLiveRemoteSubcommand:
                 str(test_file),
             ],
             env=env,
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -1787,16 +1810,30 @@ class TestLiveRemoteSubcommand:
         except subprocess.TimeoutExpired:
             client.terminate()
             client.wait(timeout=TIMEOUT)
+            server.stdin.close()
+            server.terminate()
+            server.wait(timeout=TIMEOUT)
             raise
 
+        # While tracking, a background thread writes a memory record and sends
+        # it to the client every 10 ms. Wait until the server reports that one
+        # of those writes failed ("Failed to write output, deactivating
+        # tracking") so we know it noticed the disconnect mid-run, and only
+        # then let the script finish.
+        write_failed = "Failed to write"
+        early_stderr = _read_until(server.stderr.fileno(), write_failed, TIMEOUT)
+
         try:
+            # This closes the server's stdin, which lets the script finish.
             _, stderr = server.communicate(timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             server.terminate()
             server.wait(timeout=TIMEOUT)
             raise
+        stderr = early_stderr + stderr
 
         # THEN
+        assert write_failed in early_stderr
         assert "Encountered error in 'send' call:" not in stderr
         assert "Traceback" not in stderr
 
