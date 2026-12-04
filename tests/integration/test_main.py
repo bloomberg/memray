@@ -787,9 +787,9 @@ class TestParseSubcommand:
                 f"no {record_type} records found in {record_count_by_type}"
             )
 
-    def test_error_when_stdout_is_a_tty(self, tmp_path, simple_test_file):
+    def test_error_when_stdout_is_a_tty(self, tmp_path):
         # GIVEN
-        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
+        results_file = tmp_path / "result.bin"
         _, controlled = pty.openpty()
 
         # WHEN
@@ -938,14 +938,16 @@ class TestFlamegraphSubCommand:
         assert output_file.exists()
         assert str(source_file) in output_file.read_text()
 
-    def test_output_file_already_exists(self, tmp_path, simple_test_file, monkeypatch):
+    def test_output_file_already_exists(self, tmp_path, monkeypatch, capsys):
         """Check that when the output file is derived form the input name, we
         fail when there is already a file with the same name as the output."""
 
         # GIVEN
         monkeypatch.chdir(tmp_path)
-        # This will generate "result.bin"
-        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
+        # The output file check happens before the results file is read, so
+        # this test needs it to exist but doesn't need it to be valid.
+        results_file = tmp_path / "result.bin"
+        results_file.touch()
         output_file = tmp_path / "memray-flamegraph-result.html"
         output_file.touch()
 
@@ -954,6 +956,9 @@ class TestFlamegraphSubCommand:
 
         # THEN
         assert ret != 0
+        # Reading the empty results file would also fail, so make sure we
+        # failed for the right reason.
+        assert "File already exists" in capsys.readouterr().err
 
     def test_split_threads_subcommand(self, tmp_path, simple_test_file):
         # GIVEN
@@ -1566,56 +1571,42 @@ class TestReporterSubCommands:
         assert str(source_file) in output_file.read_text()
 
     @pytest.mark.parametrize("report", ["flamegraph", "table"])
-    def test_report_incompatible_arguments(self, tmp_path, simple_test_file, report):
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+    def test_report_incompatible_arguments(self, tmp_path, capsys, report):
+        # GIVEN
+        results_file = tmp_path / "result.bin"
 
         # WHEN
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "memray",
-                report,
-                "--temporary-allocations",
-                "--leaks",
-                str(results_file),
-            ],
-            capture_output=True,
-            text=True,
-        )
+        with pytest.raises(SystemExit) as exc_info:
+            main([report, "--temporary-allocations", "--leaks", str(results_file)])
 
         # THEN
-        assert proc.returncode != 0
+        assert exc_info.value.code != 0
         assert (
-            "--leaks: not allowed with argument --temporary-allocations" in proc.stderr
+            "--leaks: not allowed with argument --temporary-allocations"
+            in capsys.readouterr().err
         )
 
     @pytest.mark.parametrize("report", ["flamegraph", "table", "summary", "tree"])
-    def test_report_both_temporary_allocation_arguments(
-        self, tmp_path, simple_test_file, report
-    ):
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+    def test_report_both_temporary_allocation_arguments(self, tmp_path, capsys, report):
+        # GIVEN
+        results_file = tmp_path / "result.bin"
 
         # WHEN
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "memray",
-                report,
-                "--temporary-allocations",
-                "--temporary-allocation-threshold=1",
-                str(results_file),
-            ],
-            capture_output=True,
-            text=True,
-        )
+        with pytest.raises(SystemExit) as exc_info:
+            main(
+                [
+                    report,
+                    "--temporary-allocations",
+                    "--temporary-allocation-threshold=1",
+                    str(results_file),
+                ]
+            )
 
         # THEN
-        assert proc.returncode != 0
+        assert exc_info.value.code != 0
         assert (
             "--temporary-allocation-threshold: not allowed with"
-            " argument --temporary-allocations" in proc.stderr
+            " argument --temporary-allocations" in capsys.readouterr().err
         )
 
 
