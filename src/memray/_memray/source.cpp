@@ -1,6 +1,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <iostream>
@@ -144,6 +145,11 @@ SocketSource::SocketSource(int port)
     struct addrinfo* curr_address = nullptr;
     int rv;
 
+    // The server is usually still starting up when we first try to connect,
+    // so retry quickly at first, then back off in case it takes a while.
+    std::chrono::milliseconds retry_delay{10};
+    constexpr std::chrono::milliseconds max_retry_delay{500};
+
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
 
@@ -177,7 +183,8 @@ SocketSource::SocketSource(int port)
         if (curr_address == nullptr) {
             freeaddrinfo(all_addresses);
             LOG(DEBUG) << "No connection, sleeping before retrying...";
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            std::this_thread::sleep_for(retry_delay);
+            retry_delay = std::min(retry_delay * 2, max_retry_delay);
         }
         Py_END_ALLOW_THREADS;
         // Give a chance to check for signals arriving so we don't block the main thread.
