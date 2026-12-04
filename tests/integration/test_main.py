@@ -789,9 +789,7 @@ class TestParseSubcommand:
 
     def test_error_when_stdout_is_a_tty(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
         _, controlled = pty.openpty()
 
         # WHEN
@@ -839,9 +837,7 @@ class TestParseSubcommand:
 class TestFlamegraphSubCommand:
     def test_reads_from_correct_file(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         subprocess.run(
@@ -865,9 +861,7 @@ class TestFlamegraphSubCommand:
 
     def test_no_web_embeds_d3_assets(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         subprocess.run(
@@ -921,9 +915,7 @@ class TestFlamegraphSubCommand:
 
     def test_writes_to_correct_file(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -953,9 +945,7 @@ class TestFlamegraphSubCommand:
         # GIVEN
         monkeypatch.chdir(tmp_path)
         # This will generate "result.bin"
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
         output_file = tmp_path / "memray-flamegraph-result.html"
         output_file.touch()
 
@@ -967,9 +957,7 @@ class TestFlamegraphSubCommand:
 
     def test_split_threads_subcommand(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -1009,7 +997,6 @@ class TestFlamegraphSubCommand:
         results_file, _ = generate_sample_results(
             tmp_path,
             simple_test_file,
-            native=True,
             trace_python_allocators=trace_python_allocators,
             disable_pymalloc=disable_pymalloc,
         )
@@ -1043,9 +1030,7 @@ class TestFlamegraphSubCommand:
 class TestSummarySubCommand:
     def test_summary_generated(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         output = subprocess.check_output(
@@ -1088,9 +1073,7 @@ class TestSummarySubCommand:
 class TestTreeSubCommand:
     def test_tree_generated(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
         env = os.environ.copy()
         env["TEXTUAL_PRESS"] = "q"
 
@@ -1141,9 +1124,7 @@ class TestTreeSubCommand:
 class TestStatsSubCommand:
     def test_report_generated(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         output = subprocess.check_output(
@@ -1319,9 +1300,7 @@ class TestStatsSubCommand:
 class TestTableSubCommand:
     def test_reads_from_correct_file(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         subprocess.run(
@@ -1345,9 +1324,7 @@ class TestTableSubCommand:
 
     def test_split_threads(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         subprocess.run(
@@ -1538,9 +1515,7 @@ class TestReporterSubCommands:
 
     @pytest.mark.parametrize("report", ["flamegraph", "table"])
     def test_report_leaks_argument(self, tmp_path, simple_test_file, report):
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -1567,9 +1542,7 @@ class TestReporterSubCommands:
     def test_report_temporary_allocations_argument(
         self, tmp_path, simple_test_file, report
     ):
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -1594,9 +1567,7 @@ class TestReporterSubCommands:
 
     @pytest.mark.parametrize("report", ["flamegraph", "table"])
     def test_report_incompatible_arguments(self, tmp_path, simple_test_file, report):
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         proc = subprocess.run(
@@ -1623,9 +1594,7 @@ class TestReporterSubCommands:
     def test_report_both_temporary_allocation_arguments(
         self, tmp_path, simple_test_file, report
     ):
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         proc = subprocess.run(
@@ -2041,9 +2010,7 @@ class TestTransformSubCommands:
         )
 
     def test_report_leaks_argument(self, tmp_path, simple_test_file):
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -2066,8 +2033,6 @@ class TestTransformSubCommands:
         output_file = tmp_path / "memray-gprof2dot-result.json"
         assert output_file.exists()
         output_text = output_file.read_text()
-        if "<unknown stack>" in output_text:
-            pytest.xfail("Hybrid stack generation is not fully working")
         assert str(source_file) in output_text
 
     def test_report_speedscope_argument(self, tmp_path, simple_test_file):
