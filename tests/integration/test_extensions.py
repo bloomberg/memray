@@ -1,4 +1,3 @@
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -12,31 +11,17 @@ from memray import Tracker
 from memray._test import MemoryAllocator
 from tests.utils import tagged_line
 
-HERE = Path(__file__).parent
-TEST_MULTITHREADED_EXTENSION = HERE / "multithreaded_extension"
-TEST_MISBEHAVING_EXTENSION = HERE / "misbehaving_extension"
-TEST_RPATH_EXTENSION = HERE / "rpath_extension"
-
 
 @pytest.mark.valgrind
-def test_multithreaded_extension(tmpdir, monkeypatch):
+def test_multithreaded_extension(tmpdir, monkeypatch, multithreaded_extension_path):
     """Test tracking allocations in a native extension which spawns multiple threads,
     each thread allocating and freeing memory."""
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "multithreaded_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_MULTITHREADED_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setattr(sys, "path", [*sys.path, str(extension_path)])
+        ctx.setattr(sys, "path", [*sys.path, str(multithreaded_extension_path)])
         from testext import run  # type: ignore
 
         with Tracker(output):
@@ -64,20 +49,11 @@ def test_multithreaded_extension(tmpdir, monkeypatch):
     assert len(memalign_frees) >= 100 * 100
 
 
-def test_misbehaving_extension(tmpdir, monkeypatch):
+def test_misbehaving_extension(tmpdir, monkeypatch, misbehaving_extension_path):
     """Check that we can correctly track allocations in an extension which invokes
     Python code in a thread and does not register trace functions."""
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "misbehaving_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_MISBEHAVING_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     def allocating_function():  # pragma: no cover
         allocator = MemoryAllocator()
@@ -86,7 +62,7 @@ def test_misbehaving_extension(tmpdir, monkeypatch):
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setattr(sys, "path", [*sys.path, str(extension_path)])
+        ctx.setattr(sys, "path", [*sys.path, str(misbehaving_extension_path)])
         from misbehaving import call_fn  # type: ignore
 
         with Tracker(output):
@@ -119,20 +95,13 @@ def test_misbehaving_extension(tmpdir, monkeypatch):
     assert len(frees) >= 1
 
 
-def test_extension_that_uses_pygilstate_ensure(tmpdir, monkeypatch):
+def test_extension_that_uses_pygilstate_ensure(
+    tmpdir, monkeypatch, misbehaving_extension_path
+):
     """Check that we can correctly track allocations in an extension which invokes
     Python code in a thread and does not register trace functions."""
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "misbehaving_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_MISBEHAVING_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     def allocating_function():
         allocator = MemoryAllocator()
@@ -147,7 +116,7 @@ def test_extension_that_uses_pygilstate_ensure(tmpdir, monkeypatch):
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setattr(sys, "path", [*sys.path, str(extension_path)])
+        ctx.setattr(sys, "path", [*sys.path, str(misbehaving_extension_path)])
         from misbehaving import call_fn_no_thread
 
         allocator = MemoryAllocator()
@@ -198,20 +167,11 @@ def test_extension_that_uses_pygilstate_ensure(tmpdir, monkeypatch):
     assert len(frees) >= 1
 
 
-def test_native_dlopen(tmpdir, monkeypatch):
+def test_native_dlopen(tmpdir, monkeypatch, misbehaving_extension_path):
     """Check that we can correctly track allocations in an extension which calls
     dlopen() without the GIL held"""
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "misbehaving_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_MISBEHAVING_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     def allocating_function():
         allocator = MemoryAllocator()
@@ -220,7 +180,7 @@ def test_native_dlopen(tmpdir, monkeypatch):
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setattr(sys, "path", [*sys.path, str(extension_path)])
+        ctx.setattr(sys, "path", [*sys.path, str(misbehaving_extension_path)])
         from misbehaving import dlopen_self  # type: ignore
 
         with Tracker(output):
@@ -254,23 +214,14 @@ def test_native_dlopen(tmpdir, monkeypatch):
 
 
 @pytest.mark.valgrind
-def test_valloc_at_thread_exit(tmpdir, monkeypatch):
+def test_valloc_at_thread_exit(tmpdir, monkeypatch, multithreaded_extension_path):
     """Test tracking allocations that happen while a thread is shutting down"""
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "multithreaded_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_MULTITHREADED_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setattr(sys, "path", [*sys.path, str(extension_path)])
+        ctx.setattr(sys, "path", [*sys.path, str(multithreaded_extension_path)])
         from testext import run_valloc_at_exit  # type: ignore
 
         with Tracker(output, native_traces=True):
@@ -284,22 +235,15 @@ def test_valloc_at_thread_exit(tmpdir, monkeypatch):
     assert len(vallocs) == 1
 
 
-def test_valloc_at_thread_exit_in_subprocess(tmpdir, monkeypatch):
+def test_valloc_at_thread_exit_in_subprocess(
+    tmpdir, monkeypatch, multithreaded_extension_path
+):
     """Test tracking allocations in the destructor of a TLS variable.
 
     Ensure that TLS variable is created before Memray is imported.
     """
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "multithreaded_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_MULTITHREADED_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     code = dedent(
         f"""
@@ -314,7 +258,7 @@ def test_valloc_at_thread_exit_in_subprocess(tmpdir, monkeypatch):
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setenv("PYTHONPATH", str(extension_path), prepend=":")
+        ctx.setenv("PYTHONPATH", str(multithreaded_extension_path), prepend=":")
         subprocess.run(
             [sys.executable, "-c", code],
             check=True,
@@ -361,22 +305,13 @@ def test_hard_exit(tmpdir, py_finalize):
 @pytest.mark.skipif(
     sys.platform == "darwin", reason="Test requires a linker that supports $ORIGIN"
 )
-def test_dlopen_with_rpath(tmpdir, monkeypatch):
+def test_dlopen_with_rpath(tmpdir, monkeypatch, rpath_extension_path):
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "sharedlibs"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_RPATH_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setattr(sys, "path", [*sys.path, str(extension_path)])
+        ctx.setattr(sys, "path", [*sys.path, str(rpath_extension_path)])
         from ext import hello_world  # type: ignore
 
         try:
