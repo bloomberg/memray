@@ -1,6 +1,5 @@
 import functools
 import os
-import shutil
 import subprocess
 import sys
 import textwrap
@@ -15,29 +14,18 @@ from memray import Tracker
 from memray._test import MemoryAllocator
 from tests.utils import filter_relevant_allocations
 
-HERE = Path(__file__).parent
-TEST_MULTITHREADED_EXTENSION = HERE / "multithreaded_extension"
-TEST_NATIVE_EXTENSION = HERE / "native_extension"
 
-
-def test_multithreaded_extension_with_native_tracking(tmpdir, monkeypatch):
+def test_multithreaded_extension_with_native_tracking(
+    tmpdir, monkeypatch, multithreaded_extension_path
+):
     """Test tracking allocations in a native extension which spawns multiple threads,
     each thread allocating and freeing memory."""
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "multithreaded_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_MULTITHREADED_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setattr(sys, "path", [*sys.path, str(extension_path)])
+        ctx.setattr(sys, "path", [*sys.path, str(multithreaded_extension_path)])
         from testext import run  # type: ignore
 
         with Tracker(output, native_traces=True):
@@ -75,22 +63,15 @@ def test_multithreaded_extension_with_native_tracking(tmpdir, monkeypatch):
 
 
 @pytest.mark.valgrind
-def test_simple_call_chain_with_native_tracking(tmpdir, monkeypatch):
+def test_simple_call_chain_with_native_tracking(
+    tmpdir, monkeypatch, native_extension_path
+):
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "multithreaded_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_NATIVE_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setattr(sys, "path", [*sys.path, str(extension_path)])
+        ctx.setattr(sys, "path", [*sys.path, str(native_extension_path)])
         from native_ext import run_simple  # type: ignore
 
         with Tracker(output, native_traces=True):
@@ -120,22 +101,15 @@ def test_simple_call_chain_with_native_tracking(tmpdir, monkeypatch):
     sys.platform == "darwin",
     reason="we cannot use debug information to resolve inline functions on macOS",
 )
-def test_inlined_call_chain_with_native_tracking(tmpdir, monkeypatch):
+def test_inlined_call_chain_with_native_tracking(
+    tmpdir, monkeypatch, native_extension_path
+):
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "multithreaded_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_NATIVE_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setattr(sys, "path", [*sys.path, str(extension_path)])
+        ctx.setattr(sys, "path", [*sys.path, str(native_extension_path)])
         from native_ext import run_inline
 
         with Tracker(output, native_traces=True):
@@ -162,22 +136,15 @@ def test_inlined_call_chain_with_native_tracking(tmpdir, monkeypatch):
 
 
 @pytest.mark.valgrind
-def test_deep_call_chain_with_native_tracking(tmpdir, monkeypatch):
+def test_deep_call_chain_with_native_tracking(
+    tmpdir, monkeypatch, native_extension_path
+):
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "multithreaded_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_NATIVE_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setattr(sys, "path", [*sys.path, str(extension_path)])
+        ctx.setattr(sys, "path", [*sys.path, str(native_extension_path)])
         from native_ext import run_deep
 
         with Tracker(output, native_traces=True):
@@ -314,19 +281,9 @@ def test_hybrid_stack_in_pure_python_with_callbacks(tmpdir):
     assert [frame[0] for frame in valloc.stack_trace()].count("valloc") == 1
 
 
-def test_hybrid_stack_of_allocations_inside_ceval(tmpdir):
+def test_hybrid_stack_of_allocations_inside_ceval(tmpdir, native_extension_path):
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-
-    extension_name = "native_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_NATIVE_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     # WHEN
     program = textwrap.dedent(
@@ -357,7 +314,7 @@ def test_hybrid_stack_of_allocations_inside_ceval(tmpdir):
         """
     )
     env = os.environ.copy()
-    env["PYTHONPATH"] = str(extension_path)
+    env["PYTHONPATH"] = str(native_extension_path)
 
     # WHEN
     subprocess.run(
@@ -388,24 +345,17 @@ def test_hybrid_stack_of_allocations_inside_ceval(tmpdir):
     assert found_an_interesting_stack
 
 
-def test_hybrid_stack_in_recursive_python_c_call(tmpdir, monkeypatch):
+def test_hybrid_stack_in_recursive_python_c_call(
+    tmpdir, monkeypatch, native_extension_path
+):
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "multithreaded_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_NATIVE_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     MAX_RECURSIONS = 4
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setattr(sys, "path", [*sys.path, str(extension_path)])
+        ctx.setattr(sys, "path", [*sys.path, str(native_extension_path)])
         from native_ext import run_recursive
 
         def callback(n):
@@ -445,22 +395,13 @@ def test_hybrid_stack_in_recursive_python_c_call(tmpdir, monkeypatch):
     assert hybrid_stack[-1] == "test_hybrid_stack_in_recursive_python_c_call"
 
 
-def test_hybrid_stack_in_a_thread(tmpdir, monkeypatch):
+def test_hybrid_stack_in_a_thread(tmpdir, monkeypatch, native_extension_path):
     # GIVEN
     output = Path(tmpdir) / "test.bin"
-    extension_name = "multithreaded_extension"
-    extension_path = tmpdir / extension_name
-    shutil.copytree(TEST_NATIVE_EXTENSION, extension_path)
-    subprocess.run(
-        [sys.executable, str(extension_path / "setup.py"), "build_ext", "--inplace"],
-        check=True,
-        cwd=extension_path,
-        capture_output=True,
-    )
 
     # WHEN
     with monkeypatch.context() as ctx:
-        ctx.setattr(sys, "path", [*sys.path, str(extension_path)])
+        ctx.setattr(sys, "path", [*sys.path, str(native_extension_path)])
         from native_ext import run_in_thread
 
         with Tracker(output, native_traces=True):
