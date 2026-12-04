@@ -122,7 +122,7 @@ def generate_sample_results(
     code,
     *,
     native=False,
-    trace_python_allocators=False,
+    trace_python_allocators=None,
     disable_pymalloc=False,
     aggregate=False,
 ):
@@ -136,7 +136,13 @@ def generate_sample_results(
             "memray",
             "run",
             *(["--native"] if native else []),
-            *(["--trace-python-allocators"] if trace_python_allocators else []),
+            *(
+                []
+                if trace_python_allocators is None
+                else ["--trace-python-allocators"]
+                if trace_python_allocators
+                else ["--no-trace-python-allocators"]
+            ),
             *(["--aggregate"] if aggregate else []),
             "--output",
             str(results_file),
