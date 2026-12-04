@@ -28,6 +28,8 @@ from memray.reporters.tui import Snapshot
 from memray.reporters.tui import SnapshotFetched
 from memray.reporters.tui import TUIApp
 from memray.reporters.tui import UpdateThread
+from memray.reporters.tui import _format_command_line
+from memray.reporters.tui import _format_pid
 from memray.reporters.tui import aggregate_allocations
 from tests.utils import MockAllocationRecord
 from tests.utils import async_run
@@ -512,15 +514,20 @@ def test_update_thread_reader_disconnects_after_fetching_snapshot():
 
 
 @pytest.mark.parametrize(
-    "pid, display_val",
+    "pid, expected",
     [
-        pytest.param(999, "PID: 999", id="Known PID"),
-        pytest.param(None, "PID: ???", id="Unknown PID"),
+        pytest.param(999, "999", id="Known PID"),
+        pytest.param(0, "0", id="Zero PID"),
+        pytest.param(None, "???", id="Unknown PID"),
     ],
 )
-def test_pid_display(pid, display_val):
+def test_format_pid(pid, expected):
+    assert _format_pid(pid) == expected
+
+
+def test_pid_display():
     # GIVEN
-    reader = MockReader([], pid=pid)
+    reader = MockReader([], pid=999)
     app = MockApp(reader)
     labels = {}
 
@@ -533,43 +540,72 @@ def test_pid_display(pid, display_val):
     async_run(run_test())
 
     # THEN
-    assert labels["pid"].rstrip() == display_val
+    assert labels["pid"].rstrip() == "PID: 999"
 
 
 @pytest.mark.parametrize(
-    "command_line, display_val",
+    "command_line, expected",
     [
-        pytest.param("foo bar baz", "CMD: foo bar baz", id="Known command"),
+        pytest.param("foo bar baz", "foo bar baz", id="Known command"),
         pytest.param(
             "/path/to/foo bar baz",
-            "CMD: /path/to/foo bar baz",
+            "/path/to/foo bar baz",
             id="Known command with path",
         ),
         pytest.param(
             "/path/to/memray bar baz",
-            "CMD: memray bar baz",
+            "memray bar baz",
             id="Memray script with path",
         ),
         pytest.param(
             "/path/to/memray/__main__.py bar baz",
-            "CMD: memray bar baz",
+            "memray bar baz",
             id="Memray module with path",
         ),
-        pytest.param(None, "CMD: ???", id="Unknown command"),
+        pytest.param("/path/to/memray", "memray", id="Memray script without args"),
+        pytest.param(
+            "/path/to/memray/__main__.py",
+            "memray",
+            id="Memray module without args",
+        ),
+        pytest.param("memray bar baz", "memray bar baz", id="Memray without path"),
+        pytest.param(
+            "python /path/to/memray/__main__.py bar baz",
+            "python /path/to/memray/__main__.py bar baz",
+            id="Memray in a later argument",
+        ),
+        pytest.param(
+            "/path/to/memray-env/bin/python bar baz",
+            "/path/to/memray-env/bin/python bar baz",
+            id="Memray in a directory name",
+        ),
+        pytest.param(
+            "/path/to/foo/__main__.py bar baz",
+            "/path/to/foo/__main__.py bar baz",
+            id="Other module with path",
+        ),
+        pytest.param(None, "???", id="Unknown command"),
+        pytest.param("", "???", id="Empty command"),
+        pytest.param(" \t ", " \t ", id="All-whitespace command"),
         pytest.param(
             "prog [red]boom [/x]",
-            "CMD: prog [red]boom [/x]",
+            "prog [red]boom [/x]",
             id="Command with markup",
         ),
         pytest.param(
             "prog C:\\path\\ a\\[b]",
-            "CMD: prog C:\\path\\ a\\[b]",
+            "prog C:\\path\\ a\\[b]",
             id="Command with backslashes",
         ),
     ],
 )
-def test_command_line_display(command_line, display_val):
+def test_format_command_line(command_line, expected):
+    assert _format_command_line(command_line) == expected
+
+
+def test_command_line_display():
     # GIVEN
+    command_line = "/path/to/memray/__main__.py [red]boom [/x] C:\\path\\ a\\[b]"
     reader = MockReader([], command_line=command_line)
     app = MockApp(reader)
     labels = {}
@@ -583,7 +619,7 @@ def test_command_line_display(command_line, display_val):
     async_run(run_test())
 
     # THEN
-    assert labels["cmd"].rstrip() == display_val
+    assert labels["cmd"].rstrip() == "CMD: memray [red]boom [/x] C:\\path\\ a\\[b]"
 
 
 def test_header_with_no_snapshots():
