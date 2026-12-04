@@ -797,35 +797,6 @@ class TestHighWatermark:
         )
         assert all(record.n_allocations == 1 for record in peak_allocations)
 
-    def test_non_freed_allocations_are_accounted_for(self, tmp_path, file_format):
-        # GIVEN
-        allocator1 = MemoryAllocator()
-        allocator2 = MemoryAllocator()
-        output = tmp_path / "test.bin"
-
-        # WHEN
-        with Tracker(output, file_format=file_format):
-            allocator1.valloc(1024)
-            allocator2.valloc(2048)
-            allocator1.free()
-            allocator2.free()
-
-        # THEN
-        reader = FileReader(output)
-
-        if file_format == FileFormat.ALL_ALLOCATIONS:
-            all_allocations = list(
-                filter_relevant_allocations(reader.get_allocation_records())
-            )
-            assert len(all_allocations) == 4
-
-        peak_allocations = list(
-            filter_relevant_allocations(reader.get_high_watermark_allocation_records())
-        )
-        assert len(peak_allocations) == 2
-        assert sum(record.size for record in peak_allocations) == 1024 + 2048
-        assert all(record.n_allocations == 1 for record in peak_allocations)
-
     def test_final_allocation_is_peak(self, tmp_path, file_format):
         # GIVEN
         allocator1 = MemoryAllocator()

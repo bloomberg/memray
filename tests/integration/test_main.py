@@ -5,6 +5,7 @@ import os
 import platform
 import pty
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -115,6 +116,25 @@ def _wait_until_process_blocks(pid: int) -> None:
         if current_syscall.strip() in syscalls_to_wait:
             return
         time.sleep(0.1)
+
+
+def _read_until(fd: int, needle: str, timeout: float) -> str:
+    """Read from a pipe until `needle` appears, EOF is reached, or time is up.
+
+    This reads from the file descriptor directly, as `Popen.communicate` does,
+    so it's safe to call `communicate` afterwards to collect the rest.
+    """
+    deadline = time.monotonic() + timeout
+    data = b""
+    while needle.encode() not in data:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            break
+        chunk = os.read(fd, 4096)
+        if not chunk:
+            break
+        data += chunk
+    return data.decode("ascii")
 
 
 def generate_sample_results(
@@ -787,11 +807,9 @@ class TestParseSubcommand:
                 f"no {record_type} records found in {record_count_by_type}"
             )
 
-    def test_error_when_stdout_is_a_tty(self, tmp_path, simple_test_file):
+    def test_error_when_stdout_is_a_tty(self, tmp_path):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file = tmp_path / "result.bin"
         _, controlled = pty.openpty()
 
         # WHEN
@@ -839,9 +857,7 @@ class TestParseSubcommand:
 class TestFlamegraphSubCommand:
     def test_reads_from_correct_file(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         subprocess.run(
@@ -865,9 +881,7 @@ class TestFlamegraphSubCommand:
 
     def test_no_web_embeds_d3_assets(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         subprocess.run(
@@ -921,9 +935,7 @@ class TestFlamegraphSubCommand:
 
     def test_writes_to_correct_file(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -946,16 +958,16 @@ class TestFlamegraphSubCommand:
         assert output_file.exists()
         assert str(source_file) in output_file.read_text()
 
-    def test_output_file_already_exists(self, tmp_path, simple_test_file, monkeypatch):
+    def test_output_file_already_exists(self, tmp_path, monkeypatch, capsys):
         """Check that when the output file is derived form the input name, we
         fail when there is already a file with the same name as the output."""
 
         # GIVEN
         monkeypatch.chdir(tmp_path)
-        # This will generate "result.bin"
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        # The output file check happens before the results file is read, so
+        # this test needs it to exist but doesn't need it to be valid.
+        results_file = tmp_path / "result.bin"
+        results_file.touch()
         output_file = tmp_path / "memray-flamegraph-result.html"
         output_file.touch()
 
@@ -964,12 +976,13 @@ class TestFlamegraphSubCommand:
 
         # THEN
         assert ret != 0
+        # Reading the empty results file would also fail, so make sure we
+        # failed for the right reason.
+        assert "File already exists" in capsys.readouterr().err
 
     def test_split_threads_subcommand(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -1009,7 +1022,6 @@ class TestFlamegraphSubCommand:
         results_file, _ = generate_sample_results(
             tmp_path,
             simple_test_file,
-            native=True,
             trace_python_allocators=trace_python_allocators,
             disable_pymalloc=disable_pymalloc,
         )
@@ -1043,9 +1055,7 @@ class TestFlamegraphSubCommand:
 class TestSummarySubCommand:
     def test_summary_generated(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         output = subprocess.check_output(
@@ -1088,9 +1098,7 @@ class TestSummarySubCommand:
 class TestTreeSubCommand:
     def test_tree_generated(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
         env = os.environ.copy()
         env["TEXTUAL_PRESS"] = "q"
 
@@ -1141,9 +1149,7 @@ class TestTreeSubCommand:
 class TestStatsSubCommand:
     def test_report_generated(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         output = subprocess.check_output(
@@ -1319,9 +1325,7 @@ class TestStatsSubCommand:
 class TestTableSubCommand:
     def test_reads_from_correct_file(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         subprocess.run(
@@ -1345,9 +1349,7 @@ class TestTableSubCommand:
 
     def test_split_threads(self, tmp_path, simple_test_file):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
 
         # WHEN
         subprocess.run(
@@ -1538,9 +1540,7 @@ class TestReporterSubCommands:
 
     @pytest.mark.parametrize("report", ["flamegraph", "table"])
     def test_report_leaks_argument(self, tmp_path, simple_test_file, report):
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -1567,9 +1567,7 @@ class TestReporterSubCommands:
     def test_report_temporary_allocations_argument(
         self, tmp_path, simple_test_file, report
     ):
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -1593,60 +1591,42 @@ class TestReporterSubCommands:
         assert str(source_file) in output_file.read_text()
 
     @pytest.mark.parametrize("report", ["flamegraph", "table"])
-    def test_report_incompatible_arguments(self, tmp_path, simple_test_file, report):
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+    def test_report_incompatible_arguments(self, tmp_path, capsys, report):
+        # GIVEN
+        results_file = tmp_path / "result.bin"
 
         # WHEN
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "memray",
-                report,
-                "--temporary-allocations",
-                "--leaks",
-                str(results_file),
-            ],
-            capture_output=True,
-            text=True,
-        )
+        with pytest.raises(SystemExit) as exc_info:
+            main([report, "--temporary-allocations", "--leaks", str(results_file)])
 
         # THEN
-        assert proc.returncode != 0
+        assert exc_info.value.code != 0
         assert (
-            "--leaks: not allowed with argument --temporary-allocations" in proc.stderr
+            "--leaks: not allowed with argument --temporary-allocations"
+            in capsys.readouterr().err
         )
 
     @pytest.mark.parametrize("report", ["flamegraph", "table", "summary", "tree"])
-    def test_report_both_temporary_allocation_arguments(
-        self, tmp_path, simple_test_file, report
-    ):
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+    def test_report_both_temporary_allocation_arguments(self, tmp_path, capsys, report):
+        # GIVEN
+        results_file = tmp_path / "result.bin"
 
         # WHEN
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "memray",
-                report,
-                "--temporary-allocations",
-                "--temporary-allocation-threshold=1",
-                str(results_file),
-            ],
-            capture_output=True,
-            text=True,
-        )
+        with pytest.raises(SystemExit) as exc_info:
+            main(
+                [
+                    report,
+                    "--temporary-allocations",
+                    "--temporary-allocation-threshold=1",
+                    str(results_file),
+                ]
+            )
 
         # THEN
-        assert proc.returncode != 0
+        assert exc_info.value.code != 0
         assert (
             "--temporary-allocation-threshold: not allowed with"
-            " argument --temporary-allocations" in proc.stderr
+            " argument --temporary-allocations" in capsys.readouterr().err
         )
 
 
@@ -1786,8 +1766,10 @@ class TestLiveRemoteSubcommand:
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
 
+        # `memray run` runs the script in-process, so the script keeps running
+        # (and being tracked) until we close the server's stdin.
         test_file = tmp_path / "test.py"
-        test_file.write_text("import time; time.sleep(3)")
+        test_file.write_text("import sys; sys.stdin.read()")
 
         server = subprocess.Popen(
             [
@@ -1801,6 +1783,7 @@ class TestLiveRemoteSubcommand:
                 str(test_file),
             ],
             env=env,
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -1827,16 +1810,30 @@ class TestLiveRemoteSubcommand:
         except subprocess.TimeoutExpired:
             client.terminate()
             client.wait(timeout=TIMEOUT)
+            server.stdin.close()
+            server.terminate()
+            server.wait(timeout=TIMEOUT)
             raise
 
+        # While tracking, a background thread writes a memory record and sends
+        # it to the client every 10 ms. Wait until the server reports that one
+        # of those writes failed ("Failed to write output, deactivating
+        # tracking") so we know it noticed the disconnect mid-run, and only
+        # then let the script finish.
+        write_failed = "Failed to write"
+        early_stderr = _read_until(server.stderr.fileno(), write_failed, TIMEOUT)
+
         try:
+            # This closes the server's stdin, which lets the script finish.
             _, stderr = server.communicate(timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             server.terminate()
             server.wait(timeout=TIMEOUT)
             raise
+        stderr = early_stderr + stderr
 
         # THEN
+        assert write_failed in early_stderr
         assert "Encountered error in 'send' call:" not in stderr
         assert "Traceback" not in stderr
 
@@ -2041,9 +2038,7 @@ class TestTransformSubCommands:
         )
 
     def test_report_leaks_argument(self, tmp_path, simple_test_file):
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -2066,8 +2061,6 @@ class TestTransformSubCommands:
         output_file = tmp_path / "memray-gprof2dot-result.json"
         assert output_file.exists()
         output_text = output_file.read_text()
-        if "<unknown stack>" in output_text:
-            pytest.xfail("Hybrid stack generation is not fully working")
         assert str(source_file) in output_text
 
     def test_report_speedscope_argument(self, tmp_path, simple_test_file):

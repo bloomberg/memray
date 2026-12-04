@@ -3,9 +3,17 @@ import subprocess
 from setuptools import Extension
 from setuptools import setup
 
-# Compile the shared library before building the extension
+# Compile the shared library before building the extension. It must be PIC.
 subprocess.run(
-    ["gcc", "-shared", "-o", "sharedlibs/sharedlib.so", "sharedlibs/sharedlib.c"]
+    [
+        "gcc",
+        "-shared",
+        "-fPIC",
+        "-o",
+        "sharedlibs/sharedlib.so",
+        "sharedlibs/sharedlib.c",
+    ],
+    check=True,
 )
 
 
