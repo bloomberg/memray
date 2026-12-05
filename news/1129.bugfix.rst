@@ -1,0 +1,1 @@
+Fix sizes just below a unit boundary being shown as, for example, ``1000.000MB`` instead of ``1.000GB`` in the ``stats``, ``summary``, ``tree`` and live reporters.
