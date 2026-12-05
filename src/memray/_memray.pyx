@@ -1511,8 +1511,9 @@ def compute_statistics(
 ):
     from memray.reporters.module_tools import ModuleResolver
 
+    cdef bytes path = os.fsencode(file_name)
     cdef shared_ptr[RecordReader] reader_sp = make_shared[RecordReader](
-        unique_ptr[FileSource](new FileSource(file_name))
+        unique_ptr[FileSource](new FileSource(path))
     )
     cdef RecordReader* reader = reader_sp.get()
 
