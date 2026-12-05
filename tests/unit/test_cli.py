@@ -874,6 +874,21 @@ class TestStatsSubCommand:
             with pytest.raises(MemrayCommandError, match="pre-aggregated capture"):
                 command.run(args, parser)
 
+    def test_reports_unreadable_capture_as_command_error(self, tmp_path):
+        # GIVEN
+        command, parser = self.get_prepared_parser()
+        results = tmp_path / "results.bin"
+        results.touch()
+        args = parser.parse_args([str(results)])
+        error = OSError("Failed to open file")
+
+        # WHEN / THEN
+        with patch("memray.commands.stats.compute_statistics", side_effect=error):
+            with pytest.raises(
+                MemrayCommandError, match="Failed to compute statistics"
+            ):
+                command.run(args, parser)
+
     def test_rejects_missing_json_output_directory_before_reading(self, tmp_path):
         # GIVEN
         command, parser = self.get_prepared_parser()
