@@ -6,6 +6,7 @@ import pytest
 from memray import FileDestination
 from memray import FileReader
 from memray import Tracker
+from memray._memray import compute_statistics
 from memray._test import MemoryAllocator
 
 
@@ -121,3 +122,18 @@ def test_read_tid(tmp_path):
     assert main_tid in set(all_tids)
     # The main thread should be the first one in the list
     assert main_tid == all_tids[0]
+
+
+def test_compute_statistics_accepts_path(tmp_path):
+    # GIVEN
+    output = tmp_path / "test.bin"
+    allocator = MemoryAllocator()
+
+    # WHEN
+    with Tracker(output):
+        allocator.valloc(1024)
+
+    # THEN
+    stats_from_path = compute_statistics(output)
+    stats_from_str = compute_statistics(str(output))
+    assert stats_from_path == stats_from_str
