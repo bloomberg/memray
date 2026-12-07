@@ -19,6 +19,7 @@ import pytest
 
 from memray import AllocatorType
 from memray import FileFormat
+from memray import FileReader
 from memray import Tracker
 from memray._memray import RecordWriterTestHarness
 from memray._test import MemoryAllocator
@@ -137,38 +138,50 @@ def _read_until(fd: int, needle: str, timeout: float) -> str:
     return data.decode("ascii")
 
 
-def generate_sample_results(
-    tmp_path,
-    code,
+def write_sample_capture(
+    results_file,
     *,
-    native=False,
-    trace_python_allocators=False,
-    disable_pymalloc=False,
-    aggregate=False,
+    native_traces=False,
+    file_format=FileFormat.ALL_ALLOCATIONS,
 ):
-    results_file = tmp_path / "result.bin"
-    env = os.environ.copy()
-    env["PYTHONMALLOC"] = "malloc" if disable_pymalloc else "default"
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "memray",
-            "run",
-            *(["--native"] if native else []),
-            *(["--trace-python-allocators"] if trace_python_allocators else []),
-            *(["--aggregate"] if aggregate else []),
-            "--output",
-            str(results_file),
-            str(code),
-        ],
-        cwd=str(tmp_path),
-        check=True,
-        capture_output=True,
-        text=True,
-        env=env,
+    writer = RecordWriterTestHarness(
+        str(results_file), native_traces=native_traces, file_format=file_format
     )
-    return results_file, code
+    assert writer.write_memory_record(int(time.time() * 1000), 1024 * 1024)
+    if native_traces:
+        assert writer.write_mappings(
+            [
+                {
+                    "filename": "/nonexistent/libpython.so",
+                    "addr": 0x1000,
+                    "segments": [{"vaddr": 0, "memsz": 0x10000}],
+                }
+            ]
+        )
+        assert writer.write_unresolved_native_frame(0x1000, 0)
+
+    functions = ("allocate_freed_after_peak", "allocate_leaked", "allocate_temporary")
+    for code_object_id, function in enumerate(functions, start=1):
+        assert writer.write_code_object(code_object_id, function, "sample.py", b"", 1)
+
+    def allocate(code_object_id, address, size, allocator):
+        native_frame_id = 1 if native_traces else 0
+        assert writer.write_frame_push(1, code_object_id, 0, True)
+        assert writer.write_allocation_record(
+            1, address, size, allocator, native_frame_id
+        )
+        assert writer.write_frame_pop(1, 1)
+
+    allocate(1, 0x10000, 8192, AllocatorType.VALLOC)
+    allocate(2, 0x20000, 1024, AllocatorType.VALLOC)
+    allocate(2, 0x30000, 1024, AllocatorType.VALLOC)
+    # 1st allocation is freed only after 2 others are made, so it isn't
+    # temporary under the default --temporary-allocation-threshold of 1.
+    allocate(1, 0x10000, 0, AllocatorType.FREE)
+    allocate(3, 0x40000, 512, AllocatorType.VALLOC)
+    allocate(3, 0x40000, 0, AllocatorType.FREE)
+    assert writer.write_trailer()
+    return results_file
 
 
 class TestRunSubcommand:
@@ -291,7 +304,6 @@ class TestRunSubcommand:
     @pytest.mark.parametrize("compress", [True, False])
     def test_run_buffered_file_io(self, tmp_path, simple_test_file, compress):
         # GIVEN
-        from memray import FileReader
 
         out_file = tmp_path / "result.bin"
         args = [
@@ -322,8 +334,43 @@ class TestRunSubcommand:
 
         # The capture file written through the buffered sink (including the
         # header rewritten via seek at shutdown) must be readable.
-        records = list(FileReader(str(out_file)).get_allocation_records())
+        reader = FileReader(str(out_file))
+        assert reader.metadata.file_format == FileFormat.ALL_ALLOCATIONS
+        records = list(reader.get_allocation_records())
         assert any(record.size == 1024 for record in records)
+
+    def test_run_aggregate(self, tmp_path, simple_test_file):
+        # GIVEN
+        out_file = tmp_path / "result.bin"
+
+        # WHEN
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "memray",
+                "run",
+                "--aggregate",
+                "--output",
+                str(out_file),
+                str(simple_test_file),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        # THEN
+        assert "Allocating some memory!" in proc.stdout
+        assert proc.returncode == 0
+
+        reader = FileReader(str(out_file))
+        assert reader.metadata.file_format == FileFormat.AGGREGATED_ALLOCATIONS
+        leaks = list(reader.get_leaked_allocation_records(merge_threads=True))
+        assert any(
+            leak.allocator == AllocatorType.VALLOC and leak.size == 1024
+            for leak in leaks
+        )
 
     def test_run_file_with_args(self, tmp_path):
         """Execute a Python script and make sure the arguments in the script
@@ -690,34 +737,8 @@ class TestParseSubcommand:
             "TRAILER",
         ]
 
-        code_file = tmp_path / "code.py"
-        program = textwrap.dedent(
-            """\
-            import time
-            from memray._test import MemoryAllocator
-            print("Allocating some memory!")
-            allocator = MemoryAllocator()
-
-            def foo():
-                allocator.valloc(1024)
-                allocator.free()
-
-            def bar():
-                allocator.valloc(2048)
-                allocator.free()
-
-            # Ensure we see multiple allocation locations to guarantee
-            # that there's at least one FRAME_POP record.
-            foo()
-            bar()
-
-            # Give it time to generate some memory records
-            time.sleep(0.1)
-            """
-        )
-        code_file.write_text(program)
         record_count_by_type = dict.fromkeys(record_types, 0)
-        results_file, _ = generate_sample_results(tmp_path, code_file, native=True)
+        results_file = write_sample_capture(tmp_path / "result.bin", native_traces=True)
 
         # WHEN
         proc = subprocess.run(
@@ -855,9 +876,9 @@ class TestParseSubcommand:
 
 
 class TestFlamegraphSubCommand:
-    def test_reads_from_correct_file(self, tmp_path, simple_test_file):
+    def test_reads_from_correct_file(self, tmp_path):
         # GIVEN
-        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
 
         # WHEN
         subprocess.run(
@@ -877,11 +898,13 @@ class TestFlamegraphSubCommand:
         # THEN
         output_file = tmp_path / "memray-flamegraph-result.html"
         assert output_file.exists()
-        assert str(source_file) in output_file.read_text()
+        output = output_file.read_text()
+        assert "allocate_freed_after_peak" in output
+        assert "allocate_temporary" not in output
 
-    def test_no_web_embeds_d3_assets(self, tmp_path, simple_test_file):
+    def test_no_web_embeds_d3_assets(self, tmp_path):
         # GIVEN
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
 
         # WHEN
         subprocess.run(
@@ -907,11 +930,9 @@ class TestFlamegraphSubCommand:
         assert "createPopper" not in html
         assert "d3.schemePastel1" in html
 
-    def test_can_generate_reports_with_native_traces(self, tmp_path, simple_test_file):
+    def test_can_generate_reports_with_native_traces(self, tmp_path):
         # GIVEN
-        results_file, source_file = generate_sample_results(
-            tmp_path, simple_test_file, native=True
-        )
+        results_file = write_sample_capture(tmp_path / "result.bin", native_traces=True)
 
         # WHEN
         subprocess.run(
@@ -931,11 +952,13 @@ class TestFlamegraphSubCommand:
         # THEN
         output_file = tmp_path / "memray-flamegraph-result.html"
         assert output_file.exists()
-        assert str(source_file) in output_file.read_text()
+        output = output_file.read_text()
+        assert "allocate_freed_after_peak" in output
+        assert "allocate_temporary" not in output
 
-    def test_writes_to_correct_file(self, tmp_path, simple_test_file):
+    def test_writes_to_correct_file(self, tmp_path):
         # GIVEN
-        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -956,7 +979,9 @@ class TestFlamegraphSubCommand:
 
         # THEN
         assert output_file.exists()
-        assert str(source_file) in output_file.read_text()
+        output = output_file.read_text()
+        assert "allocate_freed_after_peak" in output
+        assert "allocate_temporary" not in output
 
     def test_output_file_already_exists(self, tmp_path, monkeypatch, capsys):
         """Check that when the output file is derived form the input name, we
@@ -980,9 +1005,9 @@ class TestFlamegraphSubCommand:
         # failed for the right reason.
         assert "File already exists" in capsys.readouterr().err
 
-    def test_split_threads_subcommand(self, tmp_path, simple_test_file):
+    def test_split_threads_subcommand(self, tmp_path):
         # GIVEN
-        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -1004,14 +1029,15 @@ class TestFlamegraphSubCommand:
 
         # THEN
         assert output_file.exists()
-        assert str(source_file) in output_file.read_text()
+        output = output_file.read_text()
+        assert "allocate_freed_after_peak" in output
+        assert "allocate_temporary" not in output
 
     @pytest.mark.parametrize("trace_python_allocators", [True, False])
     @pytest.mark.parametrize("disable_pymalloc", [True, False])
     def test_leaks_with_pymalloc_warning(
         self,
         tmp_path,
-        simple_test_file,
         trace_python_allocators,
         disable_pymalloc,
     ):
@@ -1019,12 +1045,29 @@ class TestFlamegraphSubCommand:
             pytest.skip("PYTHONMALLOC=malloc is not supported in free-threading builds")
 
         # GIVEN
-        results_file, _ = generate_sample_results(
-            tmp_path,
-            simple_test_file,
-            trace_python_allocators=trace_python_allocators,
-            disable_pymalloc=disable_pymalloc,
+        # RecordWriterTestHarness doesn't let you specify the Python allocator,
+        # so write the capture from a subprocess using our desired allocator.
+        results_file = tmp_path / "result.bin"
+        program = textwrap.dedent(
+            f"""
+            from memray import AllocatorType
+            from memray._memray import RecordWriterTestHarness
+
+            writer = RecordWriterTestHarness(
+                {str(results_file)!r},
+                trace_python_allocators={trace_python_allocators!r},
+            )
+            assert writer.write_code_object(1, "allocate_leaked", "sample.py", b"", 1)
+            assert writer.write_frame_push(1, 1, 0, True)
+            assert writer.write_allocation_record(
+                1, 0x1000, 1024, AllocatorType.VALLOC
+            )
+            assert writer.write_trailer()
+            """
         )
+        env = os.environ.copy()
+        env["PYTHONMALLOC"] = "malloc" if disable_pymalloc else "default"
+        subprocess.run([sys.executable, "-c", program], check=True, env=env)
         output_file = tmp_path / "output.html"
         warning_expected = not trace_python_allocators and not disable_pymalloc
 
@@ -1053,9 +1096,9 @@ class TestFlamegraphSubCommand:
 
 
 class TestSummarySubCommand:
-    def test_summary_generated(self, tmp_path, simple_test_file):
+    def test_summary_generated(self, tmp_path):
         # GIVEN
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
 
         # WHEN
         output = subprocess.check_output(
@@ -1073,9 +1116,9 @@ class TestSummarySubCommand:
         # THEN
         assert output
 
-    def test_temporary_allocations_summary(self, tmp_path, simple_test_file):
+    def test_temporary_allocations_summary(self, tmp_path):
         # GIVEN
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
 
         # WHEN
         output = subprocess.check_output(
@@ -1096,9 +1139,9 @@ class TestSummarySubCommand:
 
 
 class TestTreeSubCommand:
-    def test_tree_generated(self, tmp_path, simple_test_file):
+    def test_tree_generated(self, tmp_path):
         # GIVEN
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
         env = os.environ.copy()
         env["TEXTUAL_PRESS"] = "q"
 
@@ -1120,9 +1163,9 @@ class TestTreeSubCommand:
         # THEN
         assert output
 
-    def test_temporary_allocations_tree(self, tmp_path, simple_test_file):
+    def test_temporary_allocations_tree(self, tmp_path):
         # GIVEN
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
         env = os.environ.copy()
         env["TEXTUAL_PRESS"] = "q"
 
@@ -1147,9 +1190,9 @@ class TestTreeSubCommand:
 
 
 class TestStatsSubCommand:
-    def test_report_generated(self, tmp_path, simple_test_file):
+    def test_report_generated(self, tmp_path):
         # GIVEN
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
 
         # WHEN
         output = subprocess.check_output(
@@ -1167,9 +1210,9 @@ class TestStatsSubCommand:
         # THEN
         assert "VALLOC" in output
 
-    def test_json_generated(self, tmp_path, simple_test_file):
+    def test_json_generated(self, tmp_path):
         # GIVEN
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
         json_file = tmp_path / "memray-stats-result.bin.json"
 
         # WHEN
@@ -1190,11 +1233,9 @@ class TestStatsSubCommand:
         assert json_file.exists()
         assert isinstance(json.loads(json_file.read_text()), dict)
 
-    def test_json_generated_to_pretty_file_name(self, tmp_path, simple_test_file):
+    def test_json_generated_to_pretty_file_name(self, tmp_path):
         # GIVEN
-        orig_results_file, _ = generate_sample_results(tmp_path, simple_test_file)
-        results_file = orig_results_file.with_name("memray-foobar.bin")
-        orig_results_file.rename(results_file)
+        results_file = write_sample_capture(tmp_path / "memray-foobar.bin")
         json_file = tmp_path / "memray-stats-foobar.bin.json"
 
         # WHEN
@@ -1215,9 +1256,9 @@ class TestStatsSubCommand:
         assert json_file.exists()
         assert isinstance(json.loads(json_file.read_text()), dict)
 
-    def test_json_generated_to_known_file(self, tmp_path, simple_test_file):
+    def test_json_generated_to_known_file(self, tmp_path):
         # GIVEN
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
         json_file = tmp_path / "output.json"
 
         # WHEN
@@ -1240,9 +1281,9 @@ class TestStatsSubCommand:
         assert json_file.exists()
         assert isinstance(json.loads(json_file.read_text()), dict)
 
-    def test_json_generated_to_existing_known_file(self, tmp_path, simple_test_file):
+    def test_json_generated_to_existing_known_file(self, tmp_path):
         # GIVEN
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
         json_file = tmp_path / "output.json"
         json_file.write_text("oops")
 
@@ -1271,9 +1312,9 @@ class TestStatsSubCommand:
         assert exc is not None
         assert "File already exists, will not overwrite" in exc.stderr
 
-    def test_json_overwrites_existing_known_file(self, tmp_path, simple_test_file):
+    def test_json_overwrites_existing_known_file(self, tmp_path):
         # GIVEN
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
         json_file = tmp_path / "output.json"
         json_file.write_text("oops")
 
@@ -1323,9 +1364,9 @@ class TestStatsSubCommand:
 
 
 class TestTableSubCommand:
-    def test_reads_from_correct_file(self, tmp_path, simple_test_file):
+    def test_reads_from_correct_file(self, tmp_path):
         # GIVEN
-        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
 
         # WHEN
         subprocess.run(
@@ -1345,11 +1386,13 @@ class TestTableSubCommand:
         # THEN
         output_file = tmp_path / "memray-table-result.html"
         assert output_file.exists()
-        assert str(source_file) in output_file.read_text()
+        output = output_file.read_text()
+        assert "allocate_freed_after_peak" in output
+        assert "allocate_temporary" not in output
 
-    def test_split_threads(self, tmp_path, simple_test_file):
+    def test_split_threads(self, tmp_path):
         # GIVEN
-        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
+        results_file = write_sample_capture(tmp_path / "result.bin")
 
         # WHEN
         subprocess.run(
@@ -1370,7 +1413,9 @@ class TestTableSubCommand:
         # THEN
         output_file = tmp_path / "memray-table-result.html"
         assert output_file.exists()
-        assert str(source_file) in output_file.read_text()
+        output = output_file.read_text()
+        assert "allocate_freed_after_peak" in output
+        assert "allocate_temporary" not in output
 
 
 class TestReporterSubCommands:
@@ -1435,12 +1480,10 @@ class TestReporterSubCommands:
             ["transform", "speedscope", "--temporary-allocations"],
         ],
     )
-    def test_report_rejects_aggregated_capture_cleanly(
-        self, tmp_path, simple_test_file, args
-    ):
+    def test_report_rejects_aggregated_capture_cleanly(self, tmp_path, args):
         # GIVEN
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, aggregate=True
+        results_file = write_sample_capture(
+            tmp_path / "result.bin", file_format=FileFormat.AGGREGATED_ALLOCATIONS
         )
         output_dir = tmp_path / "output"
         output_dir.mkdir()
@@ -1471,10 +1514,10 @@ class TestReporterSubCommands:
         assert "aggregated capture file" in proc.stderr
         assert list(output_dir.iterdir()) == []
 
-    def test_failed_report_keeps_existing_output_file(self, tmp_path, simple_test_file):
+    def test_failed_report_keeps_existing_output_file(self, tmp_path):
         # GIVEN
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, aggregate=True
+        results_file = write_sample_capture(
+            tmp_path / "result.bin", file_format=FileFormat.AGGREGATED_ALLOCATIONS
         )
         output_file = tmp_path / "output.json"
         output_file.write_text("previous report")
@@ -1510,12 +1553,10 @@ class TestReporterSubCommands:
             ["transform", "csv"],
         ],
     )
-    def test_supported_reports_accept_aggregated_capture(
-        self, tmp_path, simple_test_file, args
-    ):
+    def test_supported_reports_accept_aggregated_capture(self, tmp_path, args):
         # GIVEN
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, aggregate=True
+        results_file = write_sample_capture(
+            tmp_path / "result.bin", file_format=FileFormat.AGGREGATED_ALLOCATIONS
         )
         output_file = tmp_path / "output"
 
@@ -1539,8 +1580,8 @@ class TestReporterSubCommands:
         assert output_file.stat().st_size > 0
 
     @pytest.mark.parametrize("report", ["flamegraph", "table"])
-    def test_report_leaks_argument(self, tmp_path, simple_test_file, report):
-        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
+    def test_report_leaks_argument(self, tmp_path, report):
+        results_file = write_sample_capture(tmp_path / "result.bin")
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -1561,13 +1602,13 @@ class TestReporterSubCommands:
         # THEN
         output_file = tmp_path / f"memray-{report}-result.html"
         assert output_file.exists()
-        assert str(source_file) in output_file.read_text()
+        output = output_file.read_text()
+        assert "allocate_leaked" in output
+        assert "allocate_freed_after_peak" not in output
 
     @pytest.mark.parametrize("report", ["flamegraph", "table"])
-    def test_report_temporary_allocations_argument(
-        self, tmp_path, simple_test_file, report
-    ):
-        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
+    def test_report_temporary_allocations_argument(self, tmp_path, report):
+        results_file = write_sample_capture(tmp_path / "result.bin")
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -1588,7 +1629,9 @@ class TestReporterSubCommands:
         # THEN
         output_file = tmp_path / f"memray-{report}-result.html"
         assert output_file.exists()
-        assert str(source_file) in output_file.read_text()
+        output = output_file.read_text()
+        assert "allocate_temporary" in output
+        assert "allocate_leaked" not in output
 
     @pytest.mark.parametrize("report", ["flamegraph", "table"])
     def test_report_incompatible_arguments(self, tmp_path, capsys, report):
@@ -2037,8 +2080,8 @@ class TestTransformSubCommands:
             r"Failed to parse allocation records in .*badfile\.bin", proc.stderr
         )
 
-    def test_report_leaks_argument(self, tmp_path, simple_test_file):
-        results_file, source_file = generate_sample_results(tmp_path, simple_test_file)
+    def test_report_leaks_argument(self, tmp_path):
+        results_file = write_sample_capture(tmp_path / "result.bin")
         output_file = tmp_path / "output.html"
 
         # WHEN
@@ -2061,12 +2104,11 @@ class TestTransformSubCommands:
         output_file = tmp_path / "memray-gprof2dot-result.json"
         assert output_file.exists()
         output_text = output_file.read_text()
-        assert str(source_file) in output_text
+        assert "allocate_leaked" in output_text
+        assert "allocate_freed_after_peak" not in output_text
 
-    def test_report_speedscope_argument(self, tmp_path, simple_test_file):
-        results_file, _ = generate_sample_results(
-            tmp_path, simple_test_file, native=False
-        )
+    def test_report_speedscope_argument(self, tmp_path):
+        results_file = write_sample_capture(tmp_path / "result.bin")
 
         subprocess.run(
             [
