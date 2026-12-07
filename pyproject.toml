@@ -248,7 +248,7 @@ before-all = [
   "make -j$(nproc) install",
 
   # Save everything the builds installed for the CI cache.
-  'if [ -n "$MEMRAY_DEPS_CACHE" ]; then mkdir -p "$(dirname "$DEPS")" && find /usr/local -newer /tmp/deps-stamp ! -type d > /tmp/deps-files && [ -s /tmp/deps-files ] && tar -czf "$DEPS" -T /tmp/deps-files; fi',
+  'if [ -n "$MEMRAY_DEPS_CACHE" ]; then mkdir -p "$(dirname "$DEPS")" && find /usr/local -newer /tmp/deps-stamp ! -type d > /tmp/deps-files && tar -czf "$DEPS" -T /tmp/deps-files; fi',
 ]
 
 [tool.cibuildwheel.macos]
@@ -310,7 +310,7 @@ before-all = [
   "make -j$(nproc) install",
 
   # Save everything the build installed for the CI cache.
-  'if [ -n "$MEMRAY_DEPS_CACHE" ]; then mkdir -p "$(dirname "$DEPS")" && find /usr/local -newer /tmp/deps-stamp ! -type d > /tmp/deps-files && [ -s /tmp/deps-files ] && tar -czf "$DEPS" -T /tmp/deps-files; fi',
+  'if [ -n "$MEMRAY_DEPS_CACHE" ]; then mkdir -p "$(dirname "$DEPS")" && find /usr/local -newer /tmp/deps-stamp ! -type d > /tmp/deps-files && tar -czf "$DEPS" -T /tmp/deps-files; fi',
 
   # Reinstall libintl, as the Python interpreter requires it
   "apk del musl-libintl",
