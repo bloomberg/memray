@@ -188,17 +188,18 @@ musllinux-x86_64-image = "musllinux_1_2"
 
 [tool.cibuildwheel.linux]
 before-all = [
-  # Install Memray's build and test dependencies, and those of OpenSSL,
-  # curl, zstd and elfutils.
-  "yum install -y perl-IPC-Cmd perl-Time-Piece lz4-devel xz-devel libunwind-devel",
+  # Install Memray's build and test dependencies (lz4-devel is also a runtime
+  # dependency of zstd and elfutils built below).
+  "yum install -y libunwind-devel lz4-devel",
 
   # Restore OpenSSL, curl, zstd and elfutils from the CI cache, if present.
   "DEPS=/host$MEMRAY_DEPS_CACHE/deps.tar.gz",
-  "if [ -n \"$MEMRAY_DEPS_CACHE\" ] && [ -f $DEPS ]; then tar -xzf $DEPS -C / && exit 0; fi",
+  'if [ -n "$MEMRAY_DEPS_CACHE" ] && [ -f "$DEPS" ]; then tar -xzf "$DEPS" -C / && exit 0; fi',
   "touch /tmp/deps-stamp",
 
   # Build OpenSSL from source. Recent curl releases need OpenSSL 3, and the
   # manylinux images only provide OpenSSL 1.x.
+  "yum install -y perl-IPC-Cmd perl-Time-Piece",
   "cd /",
   "OPENSSL_VERS=3.5.9",
   "curl -LO https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERS/openssl-$OPENSSL_VERS.tar.gz",
@@ -228,6 +229,7 @@ before-all = [
   "make -j$(nproc) install",
 
   # Build the latest zstd from source
+  "yum install -y lz4-devel xz-devel",
   "cd /",
   "ZSTD_VERS=1.5.6",
   "/usr/local/bin/curl -LO https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-$ZSTD_VERS.tar.gz",
@@ -236,6 +238,7 @@ before-all = [
   "V=1 LDLIBS=-lrt make -j$(nproc) install",
 
   # Build the latest elfutils from source.
+  "yum install -y lz4-devel",
   "cd /",
   "VERS=0.191",
   "/usr/local/bin/curl -L https://mirrors.kernel.org/sourceware/elfutils/$VERS/elfutils-$VERS.tar.bz2 >./elfutils.tar.bz2",
@@ -245,7 +248,7 @@ before-all = [
   "make -j$(nproc) install",
 
   # Save everything the builds installed for the CI cache.
-  "if [ -n \"$MEMRAY_DEPS_CACHE\" ]; then mkdir -p $(dirname $DEPS) && find /usr/local -newer /tmp/deps-stamp ! -type d | tar -czf $DEPS -T -; fi",
+  'if [ -n "$MEMRAY_DEPS_CACHE" ]; then mkdir -p "$(dirname "$DEPS")" && find /usr/local -newer /tmp/deps-stamp ! -type d > /tmp/deps-files && [ -s /tmp/deps-files ] && tar -czf "$DEPS" -T /tmp/deps-files; fi',
 ]
 
 [tool.cibuildwheel.macos]
@@ -277,24 +280,28 @@ show_missing = true
 [[tool.cibuildwheel.overrides]]
 select = "*-musllinux*"
 before-all = [
-  # Remove gettext-dev, which conficts with the musl-libintl, which is a build
-  # dependency of elfutils.
-  "apk del gettext-dev glib-dev",
+  # Install Memray's build and test dependencies.
+  "apk add --update libunwind-dev lz4-dev",
 
-  # Install Memray's build and test dependencies, and those of elfutils.
-  "apk add --update libunwind-dev lz4-dev argp-standalone bison bsd-compat-headers bzip2-dev curl-dev flex-dev libtool linux-headers musl-fts-dev musl-libintl musl-obstack-dev xz-dev zlib-dev zstd-dev",
+  # Install elfutils's runtime and pkg-config dependencies (also needed on
+  # cache hits so cached libdebuginfod/libdw/libelf can link and run).
+  "apk add bzip2-dev curl-dev musl-fts-dev musl-obstack-dev xz-dev zlib-dev zstd-dev",
 
-  # Restore elfutils from the CI cache, if present. libintl is reinstalled as
-  # the Python interpreter requires it.
+  # Restore elfutils from the CI cache, if present.
   "DEPS=/host$MEMRAY_DEPS_CACHE/deps.tar.gz",
-  "if [ -n \"$MEMRAY_DEPS_CACHE\" ] && [ -f $DEPS ]; then tar -xzf $DEPS -C / && apk del musl-libintl && apk add libintl && exit 0; fi",
+  'if [ -n "$MEMRAY_DEPS_CACHE" ] && [ -f "$DEPS" ]; then tar -xzf "$DEPS" -C / && exit 0; fi',
   "touch /tmp/deps-stamp",
+
+  # Remove gettext-dev, which conflicts with musl-libintl, a build dependency
+  # of elfutils.
+  "apk del gettext-dev glib-dev",
 
   # Build the latest elfutils from source. The build steps come from
   # https://git.alpinelinux.org/aports/tree/main/elfutils, and the need to
   # set the FNM_EXTMATCH macro to get the build to succeed is seen here:
   # https://git.alpinelinux.org/aports/tree/main/elfutils/musl-macros.patch
   "cd /",
+  "apk add argp-standalone bison bsd-compat-headers flex-dev libtool linux-headers musl-libintl",
   "VERS=0.191",
   "curl -L https://mirrors.kernel.org/sourceware/elfutils/$VERS/elfutils-$VERS.tar.bz2 >./elfutils.tar.bz2",
   "tar -xf elfutils.tar.bz2",
@@ -303,7 +310,7 @@ before-all = [
   "make -j$(nproc) install",
 
   # Save everything the build installed for the CI cache.
-  "if [ -n \"$MEMRAY_DEPS_CACHE\" ]; then mkdir -p $(dirname $DEPS) && find /usr/local -newer /tmp/deps-stamp ! -type d | tar -czf $DEPS -T -; fi",
+  'if [ -n "$MEMRAY_DEPS_CACHE" ]; then mkdir -p "$(dirname "$DEPS")" && find /usr/local -newer /tmp/deps-stamp ! -type d > /tmp/deps-files && [ -s /tmp/deps-files ] && tar -czf "$DEPS" -T /tmp/deps-files; fi',
 
   # Reinstall libintl, as the Python interpreter requires it
   "apk del musl-libintl",
