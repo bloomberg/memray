@@ -1924,6 +1924,7 @@ class TestLiveRemoteSubcommand:
                 sys.executable,
                 "-m",
                 "memray",
+                "-vv",
                 "live",
                 str(free_port),
             ],
@@ -1934,8 +1935,13 @@ class TestLiveRemoteSubcommand:
             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler),
         )
 
-        # Ensure that it's waiting on the socket
-        _wait_until_process_blocks(client.pid)
+        # Wait for the client to enter the C++ code that makes connections.
+        sentinel = "No connection"
+        early_stderr = _read_until(client.stderr.fileno(), sentinel, TIMEOUT)
+        if sentinel not in early_stderr:
+            client.kill()
+            client.wait(timeout=TIMEOUT)
+            pytest.fail(f"Client never tried connecting:\n{early_stderr}")
 
         # WHEN
         client.send_signal(signal.SIGINT)
