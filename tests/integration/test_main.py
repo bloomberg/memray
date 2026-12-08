@@ -2,7 +2,6 @@ import contextlib
 import csv
 import json
 import os
-import platform
 import pty
 import re
 import select
@@ -84,39 +83,6 @@ def track_and_wait(output_dir, sleep_after=100):
     # Wait until we are tracking
     with open(fifo, "r") as f:
         assert f.read() == "done"
-
-
-def _wait_until_process_blocks(pid: int) -> None:
-    # Sleep longer on GitHub Actions macOS runners to reduce test flakiness
-    default_sleep = 5.0 if "GITHUB_ACTIONS" in os.environ else 1.0
-    if "linux" not in sys.platform:
-        time.sleep(default_sleep)
-        return
-    # Signal numbers from https://filippo.io/linux-syscall-table/
-    arch = platform.machine()
-    if arch == "x86_64":
-        sleep_syscall = "35"
-        connect_syscall = "42"
-        accept_syscall = "43"
-        clock_nanosleep = "230"
-    elif arch == "aarch64":
-        sleep_syscall = "101"
-        connect_syscall = "203"
-        accept_syscall = "202"
-        clock_nanosleep = "115"
-    else:
-        # No idea what syscalls numbers to wait on, so we will just
-        # sleep for a long enough period and hope for the best
-        time.sleep(default_sleep)
-        return
-    syscalls_to_wait = {sleep_syscall, clock_nanosleep, connect_syscall, accept_syscall}
-    current_syscall = ""
-    while True:
-        syscall = Path(f"/proc/{pid}/syscall")
-        current_syscall, *_ = syscall.read_text().split()
-        if current_syscall.strip() in syscalls_to_wait:
-            return
-        time.sleep(0.1)
 
 
 def _read_until(fd: int, needle: str, timeout: float) -> str:
@@ -1878,19 +1844,16 @@ class TestLiveRemoteSubcommand:
 
     def test_live_tracking_server_exits_properly_on_sigint(self, simple_test_file):
         # GIVEN
-        env = os.environ.copy()
-        env["PYTHONUNBUFFERED"] = "1"
-
         server = subprocess.Popen(
             [
                 sys.executable,
                 "-m",
                 "memray",
+                "-vv",
                 "run",
                 "--live-remote",
                 str(simple_test_file),
             ],
-            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             # Explicitly reset the signal handler for SIGINT to work around any signal
@@ -1898,11 +1861,15 @@ class TestLiveRemoteSubcommand:
             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler),
         )
 
-        # WHEN
-        server.stdout.readline()  # wait for the startup message
-        # Ensure that it's waiting on the socket
-        _wait_until_process_blocks(server.pid)
+        # Wait for the server to enter the C++ code that accepts connections.
+        sentinel = "Waiting for connections"
+        early_stderr = _read_until(server.stderr.fileno(), sentinel, TIMEOUT)
+        if sentinel not in early_stderr:
+            server.kill()
+            server.wait(timeout=TIMEOUT)
+            pytest.fail(f"Server never started listening:\n{early_stderr}")
 
+        # WHEN
         server.send_signal(signal.SIGINT)
         try:
             _, stderr = server.communicate(timeout=TIMEOUT)
@@ -1910,6 +1877,7 @@ class TestLiveRemoteSubcommand:
             server.kill()
             server.wait(timeout=TIMEOUT)
             raise
+        stderr = early_stderr.encode() + stderr
 
         # THEN
         assert server.returncode == 0
