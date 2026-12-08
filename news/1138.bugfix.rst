@@ -1,0 +1,1 @@
+Fix a race that could make ``memray run --live-remote`` ignore a Ctrl-C pressed just as it started waiting for ``memray live`` to connect.

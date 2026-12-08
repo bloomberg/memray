@@ -8,6 +8,7 @@
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -57,6 +58,17 @@ removeSuffix(const std::string& s, const std::string& suffix)
     }
 
     return s.substr(0, s.size() - suffix.size());
+}
+
+bool
+setNonBlocking(int fd, bool nonblocking)
+{
+    int flags = ::fcntl(fd, F_GETFL);
+    if (flags == -1) {
+        return false;
+    }
+    flags = nonblocking ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
+    return ::fcntl(fd, F_SETFL, flags) != -1;
 }
 
 std::string
@@ -459,24 +471,66 @@ SocketSink::open()
         throw IoError{"Failed to listen on socket: " + reason};
     }
 
-    LOG(DEBUG) << "Waiting for connections";
-    sin_size = sizeof their_addr;
-
-    bool async_err = false;
-    do {
-        Py_BEGIN_ALLOW_THREADS;
-        d_socket_fd = accept(sockfd, (struct sockaddr*)&their_addr, &sin_size);
-        Py_END_ALLOW_THREADS;
-    } while (d_socket_fd != 0 && errno == EINTR && !(async_err = PyErr_CheckSignals()));
-    ::close(sockfd);
-
-    if (async_err) {
-        return;
+    // Close a TOCTOU: if a client disconnects after poll() sees it but before
+    // we call accept(), a blocking accept() would hang awaiting a new client.
+    if (!setNonBlocking(sockfd, true)) {
+        std::string reason = strerror(errno);
+        ::close(sockfd);
+        LOG(ERROR) << "Encountered error in 'fcntl' call: " << reason;
+        throw IoError{"Failed to configure socket: " + reason};
     }
 
-    if (d_socket_fd == -1) {
-        LOG(ERROR) << "Encountered error in 'accept' call: " << strerror(errno);
-        throw IoError{strerror(errno)};
+    // Note: tests use this message as a sentinel for synchronization.
+    LOG(DEBUG) << "Waiting for connections";
+
+    // Note: looping with a timeout prevents us from missing delivered signals.
+    constexpr int signal_check_interval_ms = 100;
+    while (true) {
+        struct pollfd pfd = {sockfd, POLLIN, 0};
+        int ready;
+        int poll_errno;
+        Py_BEGIN_ALLOW_THREADS;
+        ready = ::poll(&pfd, 1, signal_check_interval_ms);
+        poll_errno = errno;
+        Py_END_ALLOW_THREADS;
+
+        if (ready == -1 && poll_errno != EINTR && poll_errno != EAGAIN) {
+            ::close(sockfd);
+            LOG(ERROR) << "Encountered error in 'poll' call: " << strerror(poll_errno);
+            throw IoError{strerror(poll_errno)};
+        }
+
+        if (PyErr_CheckSignals() < 0) {
+            // Leave the exception set for our caller to raise.
+            ::close(sockfd);
+            return;
+        }
+
+        if (ready <= 0) {
+            continue;
+        }
+
+        sin_size = sizeof their_addr;
+        d_socket_fd = ::accept(sockfd, (struct sockaddr*)&their_addr, &sin_size);
+        if (d_socket_fd != -1) {
+            break;
+        }
+        if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK && errno != ECONNABORTED) {
+            std::string reason = strerror(errno);
+            ::close(sockfd);
+            LOG(ERROR) << "Encountered error in 'accept' call: " << reason;
+            throw IoError{reason};
+        }
+    }
+    ::close(sockfd);
+
+    // On macOS the accepted socket inherits O_NONBLOCK, on Linux it doesn't.
+    if (!setNonBlocking(d_socket_fd, false)) {
+        std::string reason = strerror(errno);
+        ::close(d_socket_fd);
+        d_socket_fd = -1;
+        LOG(ERROR) << "Encountered error in 'fcntl' call: " << reason;
+        throw IoError{"Failed to configure socket: " + reason};
     }
 
     d_socket_open = true;
