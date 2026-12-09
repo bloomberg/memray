@@ -13,57 +13,11 @@
 #include "frame_tree.h"
 #include "records.h"
 #include "snapshot.h"
-
-#if PY_VERSION_HEX >= 0x030D0000
-// This function still exists in 3.13 but Python.h no longer has its prototype.
-extern "C" const char*
-_PyMem_GetCurrentAllocatorName();
-#endif
+#include "tracking_api.h"
 
 namespace memray::tracking_api {
 
 using namespace std::chrono;
-
-static PythonAllocatorType
-getPythonAllocator()
-{
-#if PY_VERSION_HEX >= 0x03080000
-    const char* name = _PyMem_GetCurrentAllocatorName();
-#elif PY_VERSION_HEX >= 0x03070000
-    const char* name = _PyMem_GetAllocatorsName();
-#else
-    const char* name = "";
-#endif
-    std::string allocator_name = name != nullptr ? name : "";
-    if (allocator_name == "pymalloc") {
-        return PythonAllocatorType::PYTHONALLOCATOR_PYMALLOC;
-    }
-    if (allocator_name == "pymalloc_debug") {
-        return PythonAllocatorType::PYTHONALLOCATOR_PYMALLOC_DEBUG;
-    }
-    if (allocator_name == "mimalloc") {
-        return PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC;
-    }
-    if (allocator_name == "mimalloc_debug") {
-        return PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC_DEBUG;
-    }
-    if (allocator_name == "malloc") {
-        return PythonAllocatorType::PYTHONALLOCATOR_MALLOC;
-    }
-    return PythonAllocatorType::PYTHONALLOCATOR_OTHER;
-}
-
-bool
-pythonAllocatorIsMimalloc()
-{
-#ifdef Py_GIL_DISABLED
-    return true;
-#else
-    auto allocator = getPythonAllocator();
-    return allocator == PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC
-           || allocator == PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC_DEBUG;
-#endif
-}
 
 RecordWriter::RecordWriter(std::unique_ptr<memray::io::Sink> sink)
 : d_sink(std::move(sink))

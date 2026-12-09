@@ -84,6 +84,12 @@ using TrackerMutex = std::mutex;
 bool
 getRSSFromProcStatus(const std::string& proc_status, size_t* rss_in_bytes);
 
+PythonAllocatorType
+getPythonAllocator();
+
+bool
+pythonAllocatorIsMimalloc();
+
 struct RecursionGuard
 {
     RecursionGuard()

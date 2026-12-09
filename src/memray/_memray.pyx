@@ -28,7 +28,6 @@ from _memray.record_writer cimport RecordWriter
 from _memray.record_writer cimport codeGetLinetable
 from _memray.record_writer cimport createRecordWriter
 from _memray.record_writer cimport frameGetLasti
-from _memray.record_writer cimport pythonAllocatorIsMimalloc
 from _memray.records cimport AggregatedAllocation
 from _memray.records cimport Allocation as _Allocation
 from _memray.records cimport FileFormat as _FileFormat
@@ -61,6 +60,7 @@ from _memray.tracking_api cimport RecursionGuard
 from _memray.tracking_api cimport Tracker as NativeTracker
 from _memray.tracking_api cimport getRSSFromProcStatus
 from _memray.tracking_api cimport install_trace_function
+from _memray.tracking_api cimport pythonAllocatorIsMimalloc
 from _memray.tracking_api cimport set_up_pthread_fork_handlers
 from cpython cimport Py_DECREF
 from cpython cimport PyErr_CheckSignals

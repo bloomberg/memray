@@ -35,6 +35,12 @@ _PyCode_GetExtra(PyObject* code, Py_ssize_t index, void** extra);
 extern "C" int
 _PyCode_SetExtra(PyObject* code, Py_ssize_t index, void* extra);
 
+#if PY_VERSION_HEX >= 0x030D0000
+// This function still exists in 3.13+ but Python.h no longer has its prototype.
+extern "C" const char*
+_PyMem_GetCurrentAllocatorName();
+#endif
+
 namespace {
 
 #ifdef __linux__
@@ -131,6 +137,51 @@ getRSSFromProcStatus(const std::string& proc_status, size_t* rss_in_bytes)
     return true;
 #else
     return false;
+#endif
+}
+
+PythonAllocatorType
+getPythonAllocator()
+{
+#if PY_VERSION_HEX >= 0x03080000
+    const char* name = _PyMem_GetCurrentAllocatorName();
+#elif PY_VERSION_HEX >= 0x03070000
+    const char* name = _PyMem_GetAllocatorsName();
+#else
+    const char* name = "";
+#endif
+    std::string_view allocator_name = name != nullptr ? name : "";
+    if (allocator_name == "pymalloc") {
+        return PythonAllocatorType::PYTHONALLOCATOR_PYMALLOC;
+    }
+    if (allocator_name == "pymalloc_debug") {
+        return PythonAllocatorType::PYTHONALLOCATOR_PYMALLOC_DEBUG;
+    }
+    if (allocator_name == "mimalloc") {
+        return PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC;
+    }
+    if (allocator_name == "mimalloc_debug") {
+        return PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC_DEBUG;
+    }
+    if (allocator_name == "malloc") {
+        return PythonAllocatorType::PYTHONALLOCATOR_MALLOC;
+    }
+    return PythonAllocatorType::PYTHONALLOCATOR_OTHER;
+}
+
+bool
+pythonAllocatorIsMimalloc()
+{
+#ifdef Py_GIL_DISABLED
+    // Free-threaded builds always use mimalloc (PYTHONMALLOC only accepts
+    // mimalloc variants). Return true unconditionally because allocator hooks
+    // such as -X tracemalloc cause _PyMem_GetCurrentAllocatorName() to return
+    // NULL.
+    return true;
+#else
+    auto allocator = getPythonAllocator();
+    return allocator == PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC
+           || allocator == PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC_DEBUG;
 #endif
 }
 

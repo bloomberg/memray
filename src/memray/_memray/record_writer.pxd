@@ -48,8 +48,6 @@ cdef extern from "record_writer.h" namespace "memray::tracking_api":
         void setMainTidAndSkippedFrames(thread_id_t main_tid, size_t skipped_frames_on_main_tid) except+
         unique_ptr[RecordWriter] cloneInChildProcess() except+
 
-    bool pythonAllocatorIsMimalloc()
-
     cdef unique_ptr[RecordWriter] createRecordWriter(
         unique_ptr[Sink],
         string command_line,
