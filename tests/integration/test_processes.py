@@ -1,5 +1,7 @@
 import multiprocessing
+import subprocess
 import sys
+import textwrap
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -167,6 +169,55 @@ def test_pymalloc_allocations_after_fork(tmpdir):
 
     num_expected = 10
     assert len(child_callocs) == num_expected
+
+
+@pytest.mark.no_cover
+def test_child_can_disable_python_allocator_tracing_after_fork(tmpdir):
+    # GIVEN
+    parent_output = Path(tmpdir) / "parent.bin"
+    child_output = Path(tmpdir) / "child.bin"
+    subprocess_code = textwrap.dedent(
+        f"""
+        import os
+        from memray import Tracker
+        from memray._test import PymallocDomain, PymallocMemoryAllocator
+
+        with Tracker({str(parent_output)!r}, follow_fork=False, trace_python_allocators=True):
+            pid = os.fork()
+
+        if pid == 0:
+            allocator = PymallocMemoryAllocator(PymallocDomain.PYMALLOC_OBJECT)
+            with Tracker({str(child_output)!r}, trace_python_allocators=False):
+                allocator.malloc(1234)
+                allocator.free()
+                buf = bytearray(1024)
+                buf.extend(b"x" * 8192)
+            os._exit(0)
+
+        _, status = os.waitpid(pid, 0)
+        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+        """
+    )
+
+    # WHEN
+    subprocess.run([sys.executable, "-c", subprocess_code], timeout=10, check=True)
+
+    # THEN
+    child_reader = FileReader(child_output)
+    assert child_reader.metadata.trace_python_allocators is False
+
+    pymalloc_allocators = {
+        AllocatorType.PYMALLOC_MALLOC,
+        AllocatorType.PYMALLOC_CALLOC,
+        AllocatorType.PYMALLOC_REALLOC,
+        AllocatorType.PYMALLOC_FREE,
+    }
+    pymalloc_records = [
+        record
+        for record in child_reader.get_allocation_records()
+        if record.allocator in pymalloc_allocators
+    ]
+    assert not pymalloc_records
 
 
 @pytest.mark.no_cover

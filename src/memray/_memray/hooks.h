@@ -156,6 +156,12 @@ registerPymallocHooks() noexcept;
 void
 unregisterPymallocHooks() noexcept;
 
+void
+enablePymallocTracing() noexcept;
+
+void
+disablePymallocTracing() noexcept;
+
 // Allocators are roughly ordered by the likelihood of any given allocation
 // record using them. The allocators assigned 1 to 7 have a more compact
 // representation within capture files. 0 must remain unassigned (it's used as

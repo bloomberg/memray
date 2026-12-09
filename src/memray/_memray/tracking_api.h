@@ -522,7 +522,8 @@ class Tracker
             unsigned int memory_interval,
             bool follow_fork,
             bool trace_python_allocators,
-            bool reference_tracking);
+            bool reference_tracking,
+            bool from_fork = false);
 
     static bool areNativeTracesEnabled();
 };

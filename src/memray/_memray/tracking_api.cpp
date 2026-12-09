@@ -915,7 +915,8 @@ Tracker::Tracker(
         unsigned int memory_interval,
         bool follow_fork,
         bool trace_python_allocators,
-        bool reference_tracking)
+        bool reference_tracking,
+        bool from_fork)
 : d_writer(std::move(record_writer))
 , d_unwind_native_frames(native_traces)
 , d_memory_interval(memory_interval)
@@ -989,7 +990,11 @@ Tracker::Tracker(
         registerReferenceTrackingHooks();
     }
     if (d_trace_python_allocators) {
-        hooks::registerPymallocHooks();
+        if (from_fork) {
+            hooks::enablePymallocTracing();
+        } else {
+            hooks::registerPymallocHooks();
+        }
     }
     d_background_thread = std::make_unique<BackgroundThread>(d_writer, memory_interval);
     d_background_thread->start();
@@ -1201,6 +1206,7 @@ Tracker::childFork()
         // s_mutex when the process's globals are destroyed! To handle this,
         // the hooks must check the (static) isActive() flag before acquiring
         // s_mutex or calling any methods on the now null tracker singleton.
+        hooks::disablePymallocTracing();
         RecursionGuard::setValue(false);
         return;
     }
@@ -1213,7 +1219,8 @@ Tracker::childFork()
             old_tracker->d_memory_interval,
             old_tracker->d_follow_fork,
             old_tracker->d_trace_python_allocators,
-            old_tracker->d_reference_tracking));
+            old_tracker->d_reference_tracking,
+            /*from_fork=*/true));
 
     StopTheWorldGuard stop_the_world;
     std::unique_lock lock(*s_mutex);
