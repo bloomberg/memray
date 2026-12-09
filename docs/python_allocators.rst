@@ -138,6 +138,7 @@ Free-threaded builds of Python always use the ``mimalloc`` allocator, and
 Python 3.13+ can opt into it with ``PYTHONMALLOC=mimalloc``. ``mimalloc``
 reserves large regions of memory from the system up front and serves most
 requests from them, so Memray would miss most allocations if it only tracked
-calls to the system allocator. Because of this, ``memray run`` and
-``%%memray_flamegraph`` trace the Python allocators by default when
-``mimalloc`` is in use. Pass ``--no-trace-python-allocators`` to opt out.
+calls to the system allocator. Because of this, Memray traces the Python
+allocators by default when ``mimalloc`` is in use. Pass
+``--no-trace-python-allocators`` on the command line (or
+``trace_python_allocators=False`` to :class:`~memray.Tracker`) to opt out.

@@ -726,8 +726,8 @@ cdef class Tracker:
             Defaults to False.
         trace_python_allocators (bool or None): Whether or not to trace Python
             allocators as independent allocations (see :ref:`Python allocators`).
-            Defaults to False. If None, it is enabled only if the Python
-            allocator is mimalloc.
+            Defaults to None, which enables it only if the Python allocator is
+            mimalloc, as it is for free-threaded Python.
         track_object_lifetimes (bool): Whether or not to track which objects are
             created during the tracking session and still alive at the end (or
             in other words, what objects are leaked by the code being tracked).
@@ -784,7 +784,7 @@ cdef class Tracker:
 
     def __cinit__(self, object file_name=None, *, object destination=None,
                   bool native_traces=False, unsigned int memory_interval_ms = 10,
-                  bool follow_fork=False, object trace_python_allocators=False,
+                  bool follow_fork=False, object trace_python_allocators=None,
                   bool track_object_lifetimes=False,
                   FileFormat file_format=FileFormat.ALL_ALLOCATIONS):
         if (file_name, destination).count(None) != 1:
@@ -832,7 +832,7 @@ cdef class Tracker:
                 command_line,
                 native_traces,
                 file_format,
-                trace_python_allocators,
+                self._trace_python_allocators,
                 track_object_lifetimes,
                 py_libdest,
                 py_site_packages,
