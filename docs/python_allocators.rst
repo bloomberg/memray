@@ -131,6 +131,11 @@ variable or execute Python with ``-Xdev``. Or, you can pass the
 allocator instead of only the ones where it needs to make a request to the
 system allocator.
 
+.. caution::
+    Memray and :mod:`tracemalloc` both hook the Python allocators. Starting or
+    stopping ``tracemalloc`` while Memray traces them can make either tool miss
+    allocations or crash the process.
+
 What about ``mimalloc``
 -----------------------
 
