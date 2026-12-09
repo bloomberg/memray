@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import sysconfig
 import textwrap
 import threading
 import time
@@ -1764,6 +1765,55 @@ class TestHeader:
         # THEN
         assert metadata.python_allocator == allocator_name
         assert metadata.trace_python_allocators == allocator.startswith("mimalloc")
+
+    @pytest.mark.parametrize(
+        "allocator, expected_allocator, expected_trace",
+        [
+            (None, "unknown", bool(sysconfig.get_config_var("Py_GIL_DISABLED"))),
+            ("malloc", "unknown", False),
+            ("pymalloc", "unknown", False),
+            ("mimalloc", "mimalloc", True),
+            ("mimalloc_debug", "mimalloc debug", True),
+        ],
+    )
+    def test_default_trace_python_allocators_with_tracemalloc(
+        self, allocator, expected_allocator, expected_trace, tmpdir
+    ):
+        # GIVEN
+        output = Path(tmpdir) / "test.bin"
+        env = os.environ.copy()
+        if allocator is None:
+            env.pop("PYTHONMALLOC", None)
+        else:
+            env["PYTHONMALLOC"] = allocator
+            if subprocess.run([sys.executable, "-cpass"], env=env).returncode != 0:
+                pytest.skip(
+                    f"This interpreter doesn't support PYTHONMALLOC={allocator}"
+                )
+
+        # WHEN
+        subprocess_code = textwrap.dedent(
+            f"""
+            from memray import Tracker
+
+            with Tracker('{output}'):
+                pass
+            """
+        )
+
+        subprocess.run(
+            [sys.executable, "-X", "tracemalloc", "-c", subprocess_code],
+            timeout=5,
+            env=env,
+            check=True,
+        )
+
+        reader = FileReader(output)
+        metadata = reader.metadata
+
+        # THEN
+        assert metadata.python_allocator == expected_allocator
+        assert metadata.trace_python_allocators == expected_trace
 
 
 def test_pymalloc_with_python_stack_traces(tmp_path):

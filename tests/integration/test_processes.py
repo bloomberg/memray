@@ -145,12 +145,16 @@ def test_pymalloc_allocations_after_fork(tmpdir):
             p.starmap(pymalloc_multiproc_func, [()] * 10)
 
     # THEN
-    child_files = Path(tmpdir).glob("test.bin.*")
+    parent_allocator = FileReader(output).metadata.python_allocator
+    child_files = list(Path(tmpdir).glob("test.bin.*"))
+    assert child_files
     child_records = []
     for child_file in child_files:
+        child_reader = FileReader(child_file)
+        assert child_reader.metadata.python_allocator == parent_allocator
         child_records.extend(
             filter_relevant_pymalloc_allocations(
-                FileReader(child_file).get_allocation_records(), size=1234
+                child_reader.get_allocation_records(), size=1234
             )
         )
 

@@ -41,6 +41,13 @@ extern "C" const char*
 _PyMem_GetCurrentAllocatorName();
 #endif
 
+#if PY_VERSION_HEX >= 0x030D0000 && PY_VERSION_HEX < 0x030E0000 && defined(WITH_MIMALLOC)
+// Exported by 3.13, but only declared in an internal header. 3.14 added
+// PyConfig_GetInt(), which is the public replacement for our use case.
+extern "C" PyObject*
+_Py_GetConfigsAsDict();
+#endif
+
 namespace {
 
 #ifdef __linux__
@@ -140,6 +147,47 @@ getRSSFromProcStatus(const std::string& proc_status, size_t* rss_in_bytes)
 #endif
 }
 
+#if PY_VERSION_HEX >= 0x030D0000 && defined(WITH_MIMALLOC)
+// Return the allocator requested by the interpreter's preconfig (e.g. via
+// PYTHONMALLOC) as a PyMemAllocatorName, or -1 if it can't be determined.
+// Unlike _PyMem_GetCurrentAllocatorName(), this still works when the
+// allocator has been wrapped by hooks (tracemalloc, another profiler, etc).
+// Requires the GIL, so it must never be called from a fork handler.
+static long
+configuredPythonAllocator()
+{
+#    if PY_VERSION_HEX >= 0x030E0000
+    int value = -1;
+    if (PyConfig_GetInt("allocator", &value) < 0) {
+        PyErr_Clear();
+        return -1;
+    }
+    return value;
+#    else
+    PyObject* configs = _Py_GetConfigsAsDict();
+    PyObject* value = nullptr;
+    if (configs) {
+        PyObject* pre_config = PyDict_GetItemString(configs, "pre_config");  // borrowed
+        if (pre_config && PyDict_Check(pre_config)) {
+            value = PyDict_GetItemString(pre_config, "allocator");  // borrowed
+            Py_XINCREF(value);
+        }
+        Py_DECREF(configs);
+    }
+    long ret = -1;
+    if (value && PyLong_Check(value)) {
+        ret = PyLong_AsLong(value);
+    }
+    Py_XDECREF(value);
+    if (PyErr_Occurred()) {
+        PyErr_Clear();
+        ret = -1;
+    }
+    return ret;
+#    endif
+}
+#endif
+
 PythonAllocatorType
 getPythonAllocator()
 {
@@ -166,6 +214,14 @@ getPythonAllocator()
     if (allocator_name == "malloc") {
         return PythonAllocatorType::PYTHONALLOCATOR_MALLOC;
     }
+#if PY_VERSION_HEX >= 0x030D0000 && defined(WITH_MIMALLOC)
+    switch (configuredPythonAllocator()) {
+        case PYMEM_ALLOCATOR_MIMALLOC:
+            return PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC;
+        case PYMEM_ALLOCATOR_MIMALLOC_DEBUG:
+            return PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC_DEBUG;
+    }
+#endif
     return PythonAllocatorType::PYTHONALLOCATOR_OTHER;
 }
 
@@ -173,10 +229,9 @@ bool
 pythonAllocatorIsMimalloc()
 {
 #ifdef Py_GIL_DISABLED
-    // Free-threaded builds always use mimalloc (PYTHONMALLOC only accepts
-    // mimalloc variants). Return true unconditionally because allocator hooks
-    // such as -X tracemalloc cause _PyMem_GetCurrentAllocatorName() to return
-    // NULL.
+    // Free-threaded builds always use mimalloc, but getPythonAllocator() can't
+    // always tell: hooks such as -X tracemalloc hide the allocator name, and
+    // the configured allocator is unset unless PYTHONMALLOC names it.
     return true;
 #else
     auto allocator = getPythonAllocator();
