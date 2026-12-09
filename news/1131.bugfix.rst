@@ -1,0 +1,1 @@
+``compute_statistics`` now accepts :class:`pathlib.Path` and other :class:`os.PathLike` objects, matching its type annotations.
