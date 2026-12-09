@@ -10,6 +10,7 @@ from libcpp.unordered_set cimport unordered_set
 
 cdef extern from "tracking_api.h" namespace "memray::tracking_api":
     bool getRSSFromProcStatus(const string& proc_status, size_t* rss_in_bytes)
+    bool pythonAllocatorIsMimalloc() except+
 
     void set_up_pthread_fork_handlers() except+
     void install_trace_function() except*

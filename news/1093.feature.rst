@@ -1,0 +1,1 @@
+Memray now traces Python allocators by default when the Python allocator is mimalloc, as on free-threaded builds, since most allocations are otherwise missed. Use ``--no-trace-python-allocators`` (or ``trace_python_allocators=False`` with ``Tracker``) to opt out.

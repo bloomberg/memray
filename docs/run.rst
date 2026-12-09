@@ -117,6 +117,12 @@ especially when tracking down memory leaks.
 
   memray run --trace-python-allocators example.py
 
+.. note::
+  When the Python allocator is mimalloc, as it always is on free-threaded
+  builds, Python allocator tracking is enabled by default. mimalloc reserves
+  large regions of memory up front, so without this option most allocations
+  would never be seen. Pass ``--no-trace-python-allocators`` to disable it.
+
 .. caution::
   Tracking the Python allocators will result in much larger report files and
   slower profiling due to the larger amount of data that needs to be collected.

@@ -279,7 +279,7 @@ def test_traceback_for_high_watermark_records_can_be_retrieved_twice(tmpdir):
 
     # WHEN
 
-    with Tracker(output):
+    with Tracker(output, trace_python_allocators=False):
         alloc_func1(allocator)
 
     # THEN

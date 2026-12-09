@@ -13,45 +13,11 @@
 #include "frame_tree.h"
 #include "records.h"
 #include "snapshot.h"
-
-#if PY_VERSION_HEX >= 0x030D0000
-// This function still exists in 3.13 but Python.h no longer has its prototype.
-extern "C" const char*
-_PyMem_GetCurrentAllocatorName();
-#endif
+#include "tracking_api.h"
 
 namespace memray::tracking_api {
 
 using namespace std::chrono;
-
-static PythonAllocatorType
-getPythonAllocator()
-{
-#if PY_VERSION_HEX >= 0x03080000
-    const char* name = _PyMem_GetCurrentAllocatorName();
-#elif PY_VERSION_HEX >= 0x03070000
-    const char* name = _PyMem_GetAllocatorsName();
-#else
-    const char* name = "";
-#endif
-    std::string allocator_name = name != nullptr ? name : "";
-    if (allocator_name == "pymalloc") {
-        return PythonAllocatorType::PYTHONALLOCATOR_PYMALLOC;
-    }
-    if (allocator_name == "pymalloc_debug") {
-        return PythonAllocatorType::PYTHONALLOCATOR_PYMALLOC_DEBUG;
-    }
-    if (allocator_name == "mimalloc") {
-        return PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC;
-    }
-    if (allocator_name == "mimalloc_debug") {
-        return PythonAllocatorType::PYTHONALLOCATOR_MIMALLOC_DEBUG;
-    }
-    if (allocator_name == "malloc") {
-        return PythonAllocatorType::PYTHONALLOCATOR_MALLOC;
-    }
-    return PythonAllocatorType::PYTHONALLOCATOR_OTHER;
-}
 
 RecordWriter::RecordWriter(std::unique_ptr<memray::io::Sink> sink)
 : d_sink(std::move(sink))
@@ -65,6 +31,7 @@ class StreamingRecordWriter : public RecordWriter
             std::unique_ptr<memray::io::Sink> sink,
             const std::string& command_line,
             bool native_traces,
+            PythonAllocatorType python_allocator,
             bool trace_python_allocators,
             bool track_object_lifetimes,
             const std::string& libdest,
@@ -131,6 +98,7 @@ class AggregatingRecordWriter : public RecordWriter
             std::unique_ptr<memray::io::Sink> sink,
             const std::string& command_line,
             bool native_traces,
+            PythonAllocatorType python_allocator,
             bool trace_python_allocators,
             bool track_object_lifetimes,
             const std::string& libdest,
@@ -193,12 +161,14 @@ createRecordWriter(
         const std::vector<std::string>& site_packages,
         const std::vector<std::string>& sys_path)
 {
+    PythonAllocatorType python_allocator = getPythonAllocator();
     switch (file_format) {
         case FileFormat::ALL_ALLOCATIONS:
             return std::make_unique<StreamingRecordWriter>(
                     std::move(sink),
                     command_line,
                     native_traces,
+                    python_allocator,
                     trace_python_allocators,
                     track_object_lifetimes,
                     libdest,
@@ -209,6 +179,7 @@ createRecordWriter(
                     std::move(sink),
                     command_line,
                     native_traces,
+                    python_allocator,
                     trace_python_allocators,
                     track_object_lifetimes,
                     libdest,
@@ -223,6 +194,7 @@ StreamingRecordWriter::StreamingRecordWriter(
         std::unique_ptr<memray::io::Sink> sink,
         const std::string& command_line,
         bool native_traces,
+        PythonAllocatorType python_allocator,
         bool trace_python_allocators,
         bool track_object_lifetimes,
         const std::string& libdest,
@@ -242,7 +214,7 @@ StreamingRecordWriter::StreamingRecordWriter(
             ::getpid(),
             0,
             0,
-            getPythonAllocator(),
+            python_allocator,
             trace_python_allocators,
             track_object_lifetimes,
             libdest,
@@ -555,6 +527,7 @@ StreamingRecordWriter::cloneInChildProcess()
             std::move(new_sink),
             d_header.command_line,
             d_header.native_traces,
+            d_header.python_allocator,
             d_header.trace_python_allocators,
             d_header.track_object_lifetimes,
             d_header.libdest,
@@ -566,6 +539,7 @@ AggregatingRecordWriter::AggregatingRecordWriter(
         std::unique_ptr<memray::io::Sink> sink,
         const std::string& command_line,
         bool native_traces,
+        PythonAllocatorType python_allocator,
         bool trace_python_allocators,
         bool track_object_lifetimes,
         const std::string& libdest,
@@ -580,7 +554,7 @@ AggregatingRecordWriter::AggregatingRecordWriter(
     d_header.file_format = FileFormat::AGGREGATED_ALLOCATIONS;
     d_header.command_line = command_line;
     d_header.pid = ::getpid();
-    d_header.python_allocator = getPythonAllocator();
+    d_header.python_allocator = python_allocator;
     d_header.trace_python_allocators = trace_python_allocators;
     d_header.track_object_lifetimes = track_object_lifetimes;
     d_header.libdest = libdest;
@@ -722,6 +696,7 @@ AggregatingRecordWriter::cloneInChildProcess()
             std::move(new_sink),
             d_header.command_line,
             d_header.native_traces,
+            d_header.python_allocator,
             d_header.trace_python_allocators,
             d_header.track_object_lifetimes,
             d_header.libdest,

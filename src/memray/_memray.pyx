@@ -60,6 +60,7 @@ from _memray.tracking_api cimport RecursionGuard
 from _memray.tracking_api cimport Tracker as NativeTracker
 from _memray.tracking_api cimport getRSSFromProcStatus
 from _memray.tracking_api cimport install_trace_function
+from _memray.tracking_api cimport pythonAllocatorIsMimalloc
 from _memray.tracking_api cimport set_up_pthread_fork_handlers
 from cpython cimport Py_DECREF
 from cpython cimport PyErr_CheckSignals
@@ -723,9 +724,10 @@ cdef class Tracker:
         native_traces (bool): Whether or not to capture native stack frames, in
             addition to Python stack frames (see :ref:`Native Tracking`).
             Defaults to False.
-        trace_python_allocators (bool): Whether or not to trace Python allocators
-            as independent allocations. (see :ref:`Python allocators`).
-            Defaults to False.
+        trace_python_allocators (bool or None): Whether or not to trace Python
+            allocators as independent allocations (see :ref:`Python allocators`).
+            Defaults to None, which enables it only if the Python allocator is
+            mimalloc, as it is for free-threaded Python.
         track_object_lifetimes (bool): Whether or not to track which objects are
             created during the tracking session and still alive at the end (or
             in other words, what objects are leaked by the code being tracked).
@@ -782,7 +784,7 @@ cdef class Tracker:
 
     def __cinit__(self, object file_name=None, *, object destination=None,
                   bool native_traces=False, unsigned int memory_interval_ms = 10,
-                  bool follow_fork=False, bool trace_python_allocators=False,
+                  bool follow_fork=False, object trace_python_allocators=None,
                   bool track_object_lifetimes=False,
                   FileFormat file_format=FileFormat.ALL_ALLOCATIONS):
         if (file_name, destination).count(None) != 1:
@@ -794,6 +796,9 @@ cdef class Tracker:
                 "Python object reference tracking requires Python 3.13.3 or later. "
                 f"Current version: {'.'.join(map(str, sys.version_info[:3]))}"
             )
+
+        if trace_python_allocators is None:
+            trace_python_allocators = pythonAllocatorIsMimalloc()
 
         cdef cppstring command_line = " ".join(sys.argv)
 
@@ -827,7 +832,7 @@ cdef class Tracker:
                 command_line,
                 native_traces,
                 file_format,
-                trace_python_allocators,
+                self._trace_python_allocators,
                 track_object_lifetimes,
                 py_libdest,
                 py_site_packages,
