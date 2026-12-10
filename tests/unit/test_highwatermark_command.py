@@ -141,20 +141,6 @@ class TestFilenameValidation:
         assert results_file == results
         assert output_file == output
 
-    def test_fails_when_output_directory_does_not_exist(self, tmp_path):
-        # GIVEN
-        command = HighWatermarkCommand(Mock(), reporter_name="reporter")
-        results = tmp_path / "results.bin"
-        results.touch()
-        output = tmp_path / "missing" / "output.html"
-
-        # WHEN / THEN
-        with pytest.raises(MemrayCommandError, match="No such file or directory"):
-            command.validate_filenames(
-                output=os.fspath(output),
-                results=os.fspath(results),
-            )
-
     def test_fails_when_output_parent_is_a_file(self, tmp_path):
         # GIVEN
         command = HighWatermarkCommand(Mock(), reporter_name="reporter")

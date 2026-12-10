@@ -1402,11 +1402,10 @@ class TestReporterSubCommands:
             ["stats", "--json"],
         ],
     )
-    def test_report_detects_missing_output_directory(
-        self, tmp_path, simple_test_file, report
-    ):
+    def test_report_detects_missing_output_directory(self, tmp_path, report):
         # GIVEN
-        results_file, _ = generate_sample_results(tmp_path, simple_test_file)
+        results_file = tmp_path / "result.bin"
+        results_file.touch()
         output_file = tmp_path / "missing" / "output"
 
         # WHEN
