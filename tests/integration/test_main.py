@@ -1406,6 +1406,44 @@ class TestReporterSubCommands:
         assert proc.returncode == 1
         assert "No such file: nosuchfile" in proc.stderr
 
+    @pytest.mark.parametrize(
+        "report",
+        [
+            ["flamegraph"],
+            ["table"],
+            ["transform", "csv"],
+            ["stats", "--json"],
+        ],
+    )
+    def test_report_detects_missing_output_directory(self, tmp_path, report):
+        # GIVEN
+        results_file = tmp_path / "result.bin"
+        results_file.touch()
+        output_file = tmp_path / "missing" / "output"
+
+        # WHEN
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "memray",
+                *report,
+                "-o",
+                str(output_file),
+                str(results_file),
+            ],
+            capture_output=True,
+            text=True,
+        )
+
+        # THEN
+        assert proc.returncode == 1
+        assert "Traceback" not in proc.stderr
+        assert (
+            f"Could not create output file {output_file}: No such file or directory"
+            in proc.stderr
+        )
+
     @pytest.mark.parametrize("report", ["flamegraph", "table", "summary", "tree"])
     def test_report_detects_corrupt_input(self, tmp_path, report):
         # GIVEN
