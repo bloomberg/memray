@@ -5,7 +5,7 @@ This section contains an analysis of the overhead of running Memray over differe
 test cases and configurations. All these test cases come from the official Python performance
 suite: `pyperformance <http://github.com/python/pyperformance>`_.
 
-Every test is executed many times using the `perf <http://github.com/python/pyperf>`_ tool
+Every test is executed many times using the `pyperf <https://github.com/psf/pyperf>`_ tool
 in a machine specifically tuned to obtain reproducible performance results. The machine uses
 isolated CPUs with fixed frequencies to run the benchmarks. You can read more about how the
 machine is tuned for benchmarks in the `perf documentation about tuning a system
