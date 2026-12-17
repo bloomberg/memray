@@ -11,6 +11,7 @@ import pytest
 from memray import AllocatorType
 from memray import FileReader
 from memray import Tracker
+from memray._memray import size_fmt
 from memray._test import MemoryAllocator
 from tests.utils import filter_relevant_allocations
 
@@ -449,6 +450,33 @@ def test_hybrid_stack_of_python_thread_starts_with_native_frames(tmp_path):
     ]
     (valloc,) = vallocs
     assert not valloc.hybrid_stack_trace()[-1][1].endswith(".py")
+
+
+def test_native_stack_does_not_include_memray_frames(tmp_path):
+    """Ensure frames from Memray's own extension module are not reported."""
+    # GIVEN
+    output = tmp_path / "test.bin"
+
+    def call_into_memray():
+        for i in range(100):
+            size_fmt(1_000_000 + i)
+
+    # WHEN
+    with Tracker(output, native_traces=True, trace_python_allocators=True):
+        call_into_memray()
+
+    # THEN
+    allocations = [
+        record
+        for record in FileReader(output).get_allocation_records()
+        if record.allocator == AllocatorType.PYMALLOC_MALLOC
+        and any(frame[0] == "call_into_memray" for frame in record.stack_trace())
+    ]
+    assert allocations
+    for record in allocations:
+        symbols = [frame[0] for frame in record.native_stack_trace()]
+        assert symbols
+        assert not any("memray" in symbol for symbol in symbols)
 
 
 @pytest.mark.parametrize("native_traces", [True, False])
