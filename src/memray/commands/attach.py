@@ -15,16 +15,12 @@ import sys
 import tempfile
 import textwrap
 import threading
+from typing import Literal
 
 import memray
 from memray._errors import MemrayCommandError
 
 from .run import _get_free_port
-
-try:
-    from typing import Literal
-except ImportError:
-    from typing_extensions import Literal
 
 TrackingMode = Literal["ACTIVATE", "DEACTIVATE", "FOR_DURATION"]
 
@@ -182,10 +178,7 @@ def debugger_inject(debugger: str, pid: int, port: int, verbose: bool) -> str | 
 
     cmd = gdb_cmd if debugger == "gdb" else lldb_cmd
     if verbose:
-        if sys.version_info >= (3, 8):
-            print("Debugger command line:", shlex.join(cmd))
-        else:
-            print("Debugger command line:", cmd)
+        print("Debugger command line:", shlex.join(cmd))
 
     try:
         output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
