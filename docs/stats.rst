@@ -113,7 +113,8 @@ The ``metadata`` object contains:
 
 ``trace_python_allocators``
     Whether allocations made through Python's own allocators were tracked
-    individually, as enabled by ``memray run --trace-python-allocators``.
+    individually, as enabled by ``memray run --trace-python-allocators``, or
+    by default when the Python allocator is ``mimalloc``.
 
 ``file_format``
     ``0`` for a capture containing every allocation, or ``1`` for an aggregated

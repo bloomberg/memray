@@ -46,11 +46,14 @@ def _run_tracker(
         kwargs: Dict[str, Any] = {}
         if args.follow_fork:
             kwargs["follow_fork"] = True
-        if args.trace_python_allocators:
-            kwargs["trace_python_allocators"] = True
         if args.aggregate:
             kwargs["file_format"] = FileFormat.AGGREGATED_ALLOCATIONS
-        tracker = Tracker(destination=destination, native_traces=args.native, **kwargs)
+        tracker = Tracker(
+            destination=destination,
+            native_traces=args.native,
+            trace_python_allocators=args.trace_python_allocators,
+            **kwargs,
+        )
     except OSError as error:
         raise MemrayCommandError(str(error), exit_code=1)
 
@@ -89,7 +92,7 @@ def _run_tracker(
 def _child_process(
     port: int,
     native: bool,
-    trace_python_allocators: bool,
+    trace_python_allocators: Optional[bool],
     run_as_module: bool,
     run_as_cmd: bool,
     quiet: bool,

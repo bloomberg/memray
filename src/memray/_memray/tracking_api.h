@@ -84,6 +84,12 @@ using TrackerMutex = std::mutex;
 bool
 getRSSFromProcStatus(const std::string& proc_status, size_t* rss_in_bytes);
 
+PythonAllocatorType
+getPythonAllocator();
+
+bool
+pythonAllocatorIsMimalloc();
+
 struct RecursionGuard
 {
     RecursionGuard()
@@ -516,7 +522,8 @@ class Tracker
             unsigned int memory_interval,
             bool follow_fork,
             bool trace_python_allocators,
-            bool reference_tracking);
+            bool reference_tracking,
+            bool from_fork = false);
 
     static bool areNativeTracesEnabled();
 };
