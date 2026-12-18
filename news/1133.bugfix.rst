@@ -1,0 +1,1 @@
+Show a clear error instead of a traceback when the output file of ``memray flamegraph``, ``table``, ``transform`` or ``stats --json`` is in a directory that doesn't exist, and report it before reading the capture file rather than after.

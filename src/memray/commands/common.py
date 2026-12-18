@@ -125,6 +125,29 @@ def ensure_capture_supports_report(
     )
 
 
+def ensure_output_directory_exists(output_file: Path) -> None:
+    """Fail cleanly if the directory that should hold the report is missing.
+
+    Checking this up front avoids reading the whole capture file only to
+    fail with a traceback when the report is finally written.
+
+    Args:
+        output_file: The path the report will be opened at.
+
+    Raises:
+        MemrayCommandError: If the parent directory of ``output_file`` does
+            not exist or is not a directory.
+    """
+    output_dir = output_file.parent
+    if output_dir.is_dir():
+        return
+    reason = "Not a directory" if output_dir.exists() else "No such file or directory"
+    raise MemrayCommandError(
+        f"Could not create output file {output_file}: {reason}",
+        exit_code=1,
+    )
+
+
 class HighWatermarkCommand:
     def __init__(
         self,
@@ -165,6 +188,7 @@ class HighWatermarkCommand:
                 f" {output_file}",
                 exit_code=1,
             )
+        ensure_output_directory_exists(output_file.expanduser())
         return result_path, output_file
 
     def write_report(
