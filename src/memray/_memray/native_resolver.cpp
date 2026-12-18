@@ -1,5 +1,6 @@
 #include <cstring>
 #include <iostream>
+#include <string_view>
 #include <utility>
 
 #include "native_resolver.h"
@@ -275,6 +276,20 @@ findModule(const uintptr_t ip, const T& segments)
             [](const MemorySegment& segment, const uintptr_t ip) { return segment.end() < ip; });
 }
 
+static bool
+isMemrayExtensionModule(const std::string& filename)
+{
+    // Our extension module is named like _memray.cpython-312-x86_64-linux-gnu.so
+    // or _memray.abi3.so, depending on the platform and the build.
+    const auto slash = filename.find_last_of('/');
+    const auto basename = std::string_view(filename).substr(slash == std::string::npos ? 0 : slash + 1);
+    constexpr std::string_view prefix = "_memray.";
+    constexpr std::string_view suffix = ".so";
+    return basename.size() >= prefix.size() + suffix.size()
+           && basename.substr(0, prefix.size()) == prefix
+           && basename.substr(basename.size() - suffix.size()) == suffix;
+}
+
 SymbolResolver::resolved_frames_t
 SymbolResolver::resolve(uintptr_t ip, size_t generation)
 {
@@ -301,6 +316,12 @@ SymbolResolver::resolveFromSegments(uintptr_t ip, size_t generation)
     const auto& segments = d_segments.at(generation);
     auto segment = findModule(ip, segments);
     if (segment == segments.end() || !segment->isAddressInRange(ip)) {
+        return nullptr;
+    }
+
+    // Hide our own frames (our hooks, and any Cython code in our extension
+    // module) so that they don't show up in the reports.
+    if (isMemrayExtensionModule(segment->filename())) {
         return nullptr;
     }
 
