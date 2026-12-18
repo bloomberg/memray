@@ -9,8 +9,7 @@ from typing import Iterable
 from typing import List
 from typing import Optional
 from typing import Tuple
-
-from typing_extensions import TypedDict
+from typing import TypedDict
 
 
 class PathInfo(TypedDict):
