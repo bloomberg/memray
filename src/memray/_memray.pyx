@@ -147,8 +147,10 @@ cpdef enum class FileFormat:
 
 def size_fmt(num, suffix='B'):
     for unit in ['','k','M','G','T','P','E','Z']:
-        if abs(num) < 1000.0:
-            return f"{num:5.3f}{unit}{suffix}"
+        formatted = f"{num:5.3f}"
+        # Check the rounded value, so 999.9999k is shown as 1.000M, not 1000.000k
+        if abs(float(formatted)) < 1000.0:
+            return f"{formatted}{unit}{suffix}"
         num /= 1000.0
     return f"{num:.1f}Y{suffix}"
 
