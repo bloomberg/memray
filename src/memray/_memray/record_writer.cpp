@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -23,6 +24,59 @@ _PyMem_GetCurrentAllocatorName();
 namespace memray::tracking_api {
 
 using namespace std::chrono;
+
+namespace {
+
+// Current allocation-record payload:
+//   token (1) + pointer delta (up to 10) + allocator (1)
+//   + native-frame delta (up to 10) + size varint (up to 10)
+// The extra bytes leave a little room if a later format tweak adds a field.
+constexpr size_t ALLOCATION_RECORD_BUFFER_SIZE =
+        1 + MAX_VARINT_SIZE + 1 + MAX_VARINT_SIZE + MAX_VARINT_SIZE + 8;
+
+class AllocationRecordBuffer
+{
+  public:
+    template<typename T>
+    void append(const T& item)
+    {
+        static_assert(
+                std::is_trivially_copyable<T>::value,
+                "AllocationRecordBuffer::append called on non trivially copyable type");
+        assert(d_size + sizeof(item) <= sizeof(d_data));
+        std::memcpy(d_data + d_size, &item, sizeof(item));
+        d_size += sizeof(item);
+    }
+
+    void appendVarint(uint64_t value)
+    {
+        assert(d_size + MAX_VARINT_SIZE <= sizeof(d_data));
+        d_size += encodeVarint(d_data + d_size, value);
+    }
+
+    template<typename T>
+    void appendIntegralDelta(T* prev, T new_val)
+    {
+        assert(d_size + MAX_VARINT_SIZE <= sizeof(d_data));
+        d_size += encodeIntegralDelta(d_data + d_size, prev, new_val);
+    }
+
+    const char* data() const
+    {
+        return d_data;
+    }
+
+    size_t size() const
+    {
+        return d_size;
+    }
+
+  private:
+    char d_data[ALLOCATION_RECORD_BUFFER_SIZE];
+    size_t d_size{0};
+};
+
+}  // unnamed namespace
 
 static PythonAllocatorType
 getPythonAllocator()
@@ -437,15 +491,23 @@ StreamingRecordWriter::writeThreadSpecificRecord(thread_id_t tid, const Allocati
     int pointer_cache_index = pointerCacheIndex(record.address);
     token |= (pointer_cache_index & 0x0f) << 3;
 
-    return writeSimpleType(token)
-           && (pointer_cache_index != -1
-               || writeIntegralDelta(&d_last.data_pointer, record.address >> 3))
-           && (allocator_id < 8 || writeSimpleType(record.allocator))
-           && (!d_header.native_traces
-               || hooks::allocatorKind(record.allocator) == hooks::AllocatorKind::SIMPLE_DEALLOCATOR
-               || writeIntegralDelta(&d_last.native_frame_id, record.native_frame_id))
-           && (hooks::allocatorKind(record.allocator) == hooks::AllocatorKind::SIMPLE_DEALLOCATOR
-               || writeVarint(record.size));
+    const auto allocator_kind = hooks::allocatorKind(record.allocator);
+    AllocationRecordBuffer encoded;
+    encoded.append(token);
+    if (pointer_cache_index == -1) {
+        encoded.appendIntegralDelta(&d_last.data_pointer, record.address >> 3);
+    }
+    if (allocator_id >= 8) {
+        encoded.append(record.allocator);
+    }
+    if (d_header.native_traces && allocator_kind != hooks::AllocatorKind::SIMPLE_DEALLOCATOR) {
+        encoded.appendIntegralDelta(&d_last.native_frame_id, record.native_frame_id);
+    }
+    if (allocator_kind != hooks::AllocatorKind::SIMPLE_DEALLOCATOR) {
+        encoded.appendVarint(record.size);
+    }
+
+    return d_sink->writeAll(encoded.data(), encoded.size());
 }
 
 bool
