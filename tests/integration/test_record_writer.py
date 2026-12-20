@@ -216,10 +216,11 @@ def test_allocation_record_encoding_boundaries(tmp_path):
     )
     # Negative pointer and native-frame deltas after the large values above.
     assert writer.write_allocation_record(1, 0x2000, 128, AllocatorType.MALLOC, 1)
-    # Widest current payload: cache miss, uncommon allocator, 64-bit-scale varints.
-    large_address = 0x7FFFFFFFFFFFFFF8
-    large_size = (1 << 63) - 8
-    large_native_frame_id = (1 << 35) + 17
+    # Widest current payload for the host pointer width: cache miss, uncommon allocator, large varints.
+    is_64bit = sys.maxsize > 2**32
+    large_address = 0x7FFFFFFFFFFFFFF8 if is_64bit else 0x7FFFFFF8
+    large_size = ((1 << 63) - 8) if is_64bit else ((1 << 31) - 8)
+    large_native_frame_id = ((1 << 35) + 17) if is_64bit else ((1 << 28) + 17)
     assert writer.write_allocation_record(
         1,
         large_address,
