@@ -1090,6 +1090,12 @@ RecordReader::getSkippedFramesOnMainThread() const noexcept
     return d_header.skipped_frames_on_main_tid;
 }
 
+int
+RecordReader::getPythonVersion() const noexcept
+{
+    return d_header.python_version;
+}
+
 std::string
 RecordReader::getThreadName(thread_id_t tid)
 {

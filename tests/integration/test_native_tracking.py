@@ -281,6 +281,49 @@ def test_hybrid_stack_in_pure_python_with_callbacks(tmpdir):
     assert [frame[0] for frame in valloc.stack_trace()].count("valloc") == 1
 
 
+def test_hybrid_stack_in_generator_resumed_by_send(tmpdir):
+    # GIVEN
+    allocator = MemoryAllocator()
+    output = Path(tmpdir) / "test.bin"
+
+    def callback():
+        allocator.valloc(1234)
+
+    def gen():
+        yield
+        functools.partial(callback)()
+        yield
+
+    def driver():
+        g = gen()
+        next(g)
+        # Tail calling interpreters that inline _PyEval_EvalFrameDefault into
+        # most of its callers still call an out-of-line copy of it here.
+        g.send(None)
+
+    funcs = ("driver", "gen", "callback")
+
+    # WHEN
+    with Tracker(output, native_traces=True):
+        driver()
+
+    # THEN
+    records = list(FileReader(output).get_allocation_records())
+    vallocs = [
+        record
+        for record in filter_relevant_allocations(records)
+        if record.allocator == AllocatorType.VALLOC
+    ]
+
+    assert len(vallocs) == 1
+    (valloc,) = vallocs
+
+    hybrid_stack = tuple(frame[0] for frame in valloc.hybrid_stack_trace())
+    pos = {func: hybrid_stack.index(func) for func in funcs}
+    assert pos["driver"] > pos["gen"] + 1  # gen.send() introduces extra frames
+    assert pos["gen"] > pos["callback"] + 1  # partial() introduces extra frames
+
+
 def test_hybrid_stack_of_allocations_inside_ceval(tmpdir, native_extension_path):
     # GIVEN
     output = Path(tmpdir) / "test.bin"

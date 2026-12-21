@@ -1,0 +1,1 @@
+Fix incorrect ``--native`` mode stacks for captures from Python interpreters that use the optional tail-calling interpreter.
