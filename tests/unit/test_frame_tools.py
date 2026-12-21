@@ -31,7 +31,7 @@ class TestFrameFiltering:
                 ),
                 True,
             ],
-            # Python 3.14 tail call interpreter LLVM-generated functions
+            # Python 3.14 tail call interpreter generated functions
             [
                 (
                     "_TAIL_CALL_INSTRUMENTED_CALL.llvm.10282351651392433962",
@@ -50,10 +50,9 @@ class TestFrameFiltering:
             ],
             [("somefunc", "myapp.py", 100), False],
             [("function_code_fastcall", "myapp.py", 100), False],
-            # _TAIL_CALL_ pattern should not match without .llvm.
             [
                 ("_TAIL_CALL_SOMETHING", "/src/python/python3.14/Python/ceval.c", 100),
-                False,
+                True,
             ],
             # _TAIL_CALL_ pattern should not match in non-CPython files
             [("_TAIL_CALL_SOMETHING.llvm.123", "myapp.py", 100), False],
