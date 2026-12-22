@@ -6,6 +6,7 @@ import pytest
 from memray import FileDestination
 from memray import FileReader
 from memray import Tracker
+from memray._memray import _eval_frame_may_be_inlined
 from memray._test import MemoryAllocator
 
 
@@ -121,3 +122,31 @@ def test_read_tid(tmp_path):
     assert main_tid in set(all_tids)
     # The main thread should be the first one in the list
     assert main_tid == all_tids[0]
+
+
+@pytest.mark.parametrize(
+    "python_version, expected",
+    [
+        pytest.param(0x030D0CF0, False, id="3.13.12"),
+        pytest.param(0x030E00A1, True, id="3.14.0a1"),
+        pytest.param(0x030E00F0, True, id="3.14.0"),
+        pytest.param(0x030E05F0, True, id="3.14.5"),
+        pytest.param(0x030E0AF0, True, id="3.14.10"),
+        pytest.param(0x030E0BF0, False, id="3.14.11"),
+        pytest.param(0x030E0CF0, False, id="3.14.12"),
+        pytest.param(0x030F00A1, True, id="3.15.0a1"),
+        pytest.param(0x030F02F0, True, id="3.15.2"),
+        pytest.param(0x030F03F0, False, id="3.15.3"),
+        pytest.param(0x030F05F0, False, id="3.15.5"),
+        pytest.param(0x031000A1, True, id="3.16.0a1"),
+        pytest.param(0x031000A2, True, id="3.16.0a2"),
+        pytest.param(0x031000A3, False, id="3.16.0a3"),
+        pytest.param(0x031000B1, False, id="3.16.0b1"),
+        pytest.param(0x031000F0, False, id="3.16.0"),
+        pytest.param(0x031100A1, False, id="3.17.0a1"),
+    ],
+)
+def test_tail_call_frames_are_python_frame_boundaries_only_for_some_versions(
+    python_version, expected
+):
+    assert _eval_frame_may_be_inlined(python_version) is expected

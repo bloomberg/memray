@@ -44,6 +44,7 @@ cdef extern from "record_reader.h" namespace "memray::api":
         HeaderRecord getHeader()
         size_t getMainThreadTid()
         size_t getSkippedFramesOnMainThread()
+        int getPythonVersion()
         object dumpAllRecords() except+
         string getThreadName(long int tid) except+
         Allocation getLatestAllocation()
