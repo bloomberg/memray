@@ -30,7 +30,6 @@
 #endif
 
 #include "frame_tree.h"
-#include "greenlet_adapter.h"
 #include "hooks.h"
 #include "linker_shenanigans.h"
 #include "record_writer.h"
@@ -141,9 +140,6 @@ struct RecursionGuard
     }
 #endif
 };
-
-thread_id_t
-allocateThreadId();
 
 struct PymallocAllocatorContext
 {
@@ -271,12 +267,11 @@ class Tracker
         RecursionGuard guard;
 
         std::optional<NativeTrace> trace{std::nullopt};
-        uintptr_t identity;
-        auto lock = lockWithCurrentIdentity(identity, &trace);
+        auto lock = lockCurrentSession(&trace);
         if (!lock.owns_lock()) return;
         Tracker* tracker = getTracker();
         if (tracker) {
-            tracker->trackAllocationImpl(ptr, size, func, trace, identity);
+            tracker->trackAllocationImpl(ptr, size, func, trace);
         }
     }
 
@@ -290,12 +285,11 @@ class Tracker
 
         std::optional<NativeTrace> trace{std::nullopt};
         // Only creation events store native stacks.
-        uintptr_t identity;
-        auto lock = lockWithCurrentIdentity(identity, event == 0 ? &trace : nullptr);
+        auto lock = lockCurrentSession(event == 0 ? &trace : nullptr);
         if (!lock.owns_lock()) return;
         Tracker* tracker = getTracker();
         if (tracker) {
-            tracker->trackObjectImpl(obj, event, trace, identity);
+            tracker->trackObjectImpl(obj, event, trace);
         }
     }
 
@@ -325,11 +319,10 @@ class Tracker
         }
         RecursionGuard guard;
 
-        uintptr_t identity;
-        auto lock = lockWithCurrentIdentity(identity);
+        auto lock = lockCurrentSession();
         Tracker* tracker = getTracker();
         if (tracker) {
-            tracker->trackDeallocationImpl(ptr, size, func, identity);
+            tracker->trackDeallocationImpl(ptr, size, func);
         }
     }
 
@@ -399,6 +392,11 @@ class Tracker
     static void prepareFork();
     static void parentFork();
     static void childFork();
+
+    // Greenlet integration
+    // Call `install_trace` from each existing thread's next Python event.
+    static void installGreenletTraceInAllThreads(PyObject* install_trace);
+    static void handleGreenletSwitch(PyObject* from, PyObject* to);
     std::unordered_set<PyObject*> getSurvivingObjects();
 
   private:
@@ -456,7 +454,7 @@ class Tracker
     static size_t computeMainTidSkip();
 
     __attribute__((always_inline)) inline static std::unique_lock<TrackerMutex>
-    lockWithCurrentIdentity(uintptr_t& identity, std::optional<NativeTrace>* trace = nullptr)
+    lockCurrentSession(std::optional<NativeTrace>* trace = nullptr)
     {
         for (;;) {
             const auto generation = s_session_generation.load(std::memory_order_acquire);
@@ -468,15 +466,12 @@ class Tracker
                     trace->value().fill(1);
                 }
             }
-            // Discovery can take the loader lock. Complete it before s_mutex
-            // so a loader callback can record its allocation without a cycle.
-            identity = greenlet_adapter::currentIdentity();
             std::unique_lock<TrackerMutex> lock(*s_mutex);
             if (generation == s_session_generation.load(std::memory_order_acquire)) {
                 return lock;
             }
-            // A stop/start can replace the native mode and identity registry.
-            // Capture both again after releasing the mutex.
+            // A stop/start can replace the native mode. Prepare the trace
+            // again after releasing the mutex.
         }
     }
 
@@ -484,14 +479,9 @@ class Tracker
             void* ptr,
             size_t size,
             hooks::Allocator func,
-            const std::optional<NativeTrace>& trace,
-            uintptr_t identity);
-    void trackDeallocationImpl(void* ptr, size_t size, hooks::Allocator func, uintptr_t identity);
-    void trackObjectImpl(
-            PyObject* obj,
-            int event,
-            const std::optional<NativeTrace>& trace,
-            uintptr_t identity);
+            const std::optional<NativeTrace>& trace);
+    void trackDeallocationImpl(void* ptr, size_t size, hooks::Allocator func);
+    void trackObjectImpl(PyObject* obj, int event, const std::optional<NativeTrace>& trace);
     void invalidate_module_cache_impl();
     void updateModuleCacheImpl();
     void registerThreadNameImpl(const char* name);

@@ -84,6 +84,9 @@ withStoppedWorld(Callback callback)
     withStoppedWorld([](void* context) { (*static_cast<Callback*>(context))(); }, &callback);
 }
 
+void
+setprofileAllThreads(Py_tracefunc func, PyObject* arg);
+
 // For Python 3.11 and later, return the version of the running interpreter.
 // For earlier versions, return the interpreter version used to build Memray.
 int

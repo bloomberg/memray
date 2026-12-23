@@ -66,10 +66,14 @@ Known issues and limitations
 * Cython_ functions will not be included in the Python stacks we report, even
   if the Cython module is built with profiling_ support. You'll need to use
   :ref:`native tracking` to see what's happening inside Cython modules.
-* We have experimental support for the ``greenlet`` library, which may lead to
-  incorrect stacks being reported if :doc:`the Memray API <api>` is used to
-  start tracking in one thread while another thread is already making use of
-  the Greenlet library.
+* We have experimental support for the ``greenlet`` library. Allocations made
+  by each greenlet are reported as coming from a separate thread, except in
+  threads that weren't started with `threading.Thread` and that start after
+  Memray enables Greenlet support (when tracking starts, or when Greenlet is
+  imported while tracking is active). Greenlets in those threads are reported
+  as coming from the thread itself. Enabling Greenlet support also removes the
+  profile function (see `sys.setprofile`) of every thread other than the one
+  that started tracking or imported Greenlet.
 
 .. _an os.exec function: https://docs.python.org/3/library/os.html#os.execl
 .. _multiprocessing start method: https://docs.python.org/3/library/multiprocessing.html#contexts-and-start-methods

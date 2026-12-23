@@ -5,7 +5,6 @@
 #include <mutex>
 #include <unordered_set>
 
-#include "greenlet_adapter.h"
 #include "hooks.h"
 #include "tracking_api.h"
 
@@ -437,11 +436,6 @@ dlopen(const char* filename, int flag) noexcept
     }
     if (ret) {
         tracking_api::Tracker::invalidate_module_cache();
-        // A custom extension loader can rename the greenlet library.
-        // NOLOAD only obtains a handle to an existing mapping.
-        if (!(flag & RTLD_NOLOAD)) {
-            tracking_api::greenlet_adapter::markModuleLoaded();
-        }
     }
     return ret;
 }
@@ -459,7 +453,6 @@ dlclose(void* handle) noexcept
     tracking_api::NativeTrace::flushCache();
     if (!ret) {
         tracking_api::Tracker::invalidate_module_cache();
-        tracking_api::greenlet_adapter::markModuleLoaded();
     }
     return ret;
 }

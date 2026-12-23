@@ -34,6 +34,12 @@ cdef extern from "tracking_api.h" namespace "memray::tracking_api":
         Tracker* getTracker()
 
         @staticmethod
+        void handleGreenletSwitch(object, object) except+
+
+        @staticmethod
+        void installGreenletTraceInAllThreads(object) except+
+
+        @staticmethod
         void registerThreadNameById(uint64_t, const char*) except+
 
         @staticmethod

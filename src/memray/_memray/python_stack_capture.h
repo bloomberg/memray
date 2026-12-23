@@ -10,8 +10,6 @@ void
 initialize();
 void
 beginTracking(bool native);
-bool
-hasThreadState();
 void
 emit(Tracker& tracker);
 void

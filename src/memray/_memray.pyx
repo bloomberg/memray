@@ -693,6 +693,88 @@ MemorySnapshot = collections.namedtuple("MemorySnapshot", "time rss heap")
 tracker_creation_lock = threading.Lock()
 
 
+def greenlet_trace_function(event, args):
+    if event in {"switch", "throw"}:
+        NativeTracker.handleGreenletSwitch(args[0], args[1])
+
+
+cdef bint _greenlet_warning_printed = False
+
+
+cpdef void _install_greenlet_trace() noexcept:
+    # greenlet.settrace only affects the calling thread. Greenlets on threads
+    # that never call this share their OS thread's TID.
+    global _greenlet_warning_printed
+    greenlet_module = sys.modules.get("greenlet._greenlet")
+    if greenlet_module is None:
+        return
+    cdef unique_ptr[RecursionGuard] guard = make_unique[RecursionGuard]()
+    greenlet_module.settrace(greenlet_trace_function)
+    if not _greenlet_warning_printed:
+        _greenlet_warning_printed = True
+        print(
+            "⚠ Memray support for Greenlet is experimental ⚠\n"
+            "Please report any issues at https://github.com/bloomberg/memray/issues\n"
+            "\n",
+            file=sys.stderr,
+        )
+
+
+cdef void _install_greenlet_trace_in_all_threads() noexcept:
+    # Existing threads install the trace function from a one-shot profile
+    # function on their next Python event.
+    _install_greenlet_trace()
+    NativeTracker.installGreenletTraceInAllThreads(_install_greenlet_trace)
+
+
+class _GreenletLoader:
+    """Install our greenlet trace function once greenlet is imported."""
+
+    def __init__(self, loader):
+        self._loader = loader
+
+    def __getattr__(self, name):
+        return getattr(self._loader, name)
+
+    def create_module(self, spec):
+        return self._loader.create_module(spec)
+
+    def exec_module(self, module):
+        self._loader.exec_module(module)
+        # Restore the original loader so greenlet's module doesn't keep
+        # referencing memray after tracking ends.
+        module.__loader__ = module.__spec__.loader = self._loader
+        _install_greenlet_trace_in_all_threads()
+
+
+class _GreenletImportHook:
+    """Meta path finder that wraps the loader for greenlet's C extension."""
+
+    def __init__(self):
+        self._searching = False
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname != "greenlet._greenlet" or self._searching:
+            return None
+        self._searching = True
+        try:
+            for finder in sys.meta_path:
+                find_spec = getattr(finder, "find_spec", None)
+                if find_spec is None:
+                    continue
+                spec = find_spec(fullname, path, target)
+                if spec is not None:
+                    break
+            else:
+                return None
+        finally:
+            self._searching = False
+        loader = spec.loader
+        if hasattr(loader, "create_module") and hasattr(loader, "exec_module"):
+            spec.loader = _GreenletLoader(loader)
+        return spec
+
+
 cdef class Tracker:
     """Context manager for tracking memory allocations in a Python script.
 
@@ -750,6 +832,7 @@ cdef class Tracker:
     cdef bool _trace_python_allocators
     cdef object _patched_thread_class
     cdef dict _thread_class_patches
+    cdef object _greenlet_import_hook
     cdef unique_ptr[RecordWriter] _writer
     cdef object _surviving_objects
 
@@ -848,9 +931,9 @@ cdef class Tracker:
             try:
                 for attr in ("_name", "_ident"):
                     assert not hasattr(self._patched_thread_class, attr)
-                    interceptor = ThreadNameInterceptor(attr, NativeTracker.registerThreadNameById)
-                    self._thread_class_patches[attr] = (interceptor, False, None)
-                    setattr(self._patched_thread_class, attr, interceptor)
+                    self._patch_thread_class(
+                        attr, ThreadNameInterceptor(attr, NativeTracker.registerThreadNameById)
+                    )
 
                 orig_set_os_name = getattr(self._patched_thread_class, "_set_os_name", None)
                 if orig_set_os_name is not None:
@@ -858,13 +941,21 @@ cdef class Tracker:
                         cdef unique_ptr[RecursionGuard] guard = make_unique[RecursionGuard]()
                         orig_set_os_name(self)
 
-                    own_attributes = self._patched_thread_class.__dict__
-                    self._thread_class_patches["_set_os_name"] = (
-                        set_os_name_wrapper,
-                        "_set_os_name" in own_attributes,
-                        own_attributes.get("_set_os_name"),
-                    )
-                    setattr(self._patched_thread_class, "_set_os_name", set_os_name_wrapper)
+                    self._patch_thread_class("_set_os_name", set_os_name_wrapper)
+
+                orig_bootstrap_inner = self._patched_thread_class._bootstrap_inner
+
+                def bootstrap_inner_wrapper(thread):
+                    _install_greenlet_trace()
+                    orig_bootstrap_inner(thread)
+
+                self._patch_thread_class("_bootstrap_inner", bootstrap_inner_wrapper)
+
+                if "greenlet._greenlet" in sys.modules:
+                    _install_greenlet_trace_in_all_threads()
+                else:
+                    self._greenlet_import_hook = _GreenletImportHook()
+                    sys.meta_path.insert(0, self._greenlet_import_hook)
 
                 NativeTracker.createTracker(
                     move(writer),
@@ -879,7 +970,20 @@ cdef class Tracker:
                 raise
             return self
 
+    cdef void _patch_thread_class(self, attr, replacement) except *:
+        own_attributes = self._patched_thread_class.__dict__
+        self._thread_class_patches[attr] = (
+            replacement,
+            attr in own_attributes,
+            own_attributes.get(attr),
+        )
+        setattr(self._patched_thread_class, attr, replacement)
+
     cdef void _restore_thread_class(self) except *:
+        if self._greenlet_import_hook is not None:
+            with contextlib.suppress(ValueError):
+                sys.meta_path.remove(self._greenlet_import_hook)
+            self._greenlet_import_hook = None
         if self._patched_thread_class is None:
             return
         for attr, (replacement, was_present, original) in self._thread_class_patches.items():

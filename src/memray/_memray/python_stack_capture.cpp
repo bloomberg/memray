@@ -38,7 +38,6 @@
 
 #include "capture_lifetime.h"
 #include "compat.h"
-#include "greenlet_adapter.h"
 #include "python_stack_capture.h"
 #include "tracking_api.h"
 #ifdef __APPLE__
@@ -391,7 +390,7 @@ markerAllowed(PyThreadState* ts)
 {
 #ifdef MEMRAY_WITH_FRAME_MARKERS
     if (!s_marker_runtime || ts->state != 1 || !ts->holds_gil || ts->tracing || ts->what_event >= 0
-        || ts->c_tracefunc || ts->c_profilefunc || !greenlet_adapter::threadKnownAbsent())
+        || ts->c_tracefunc || ts->c_profilefunc)
         return false;
     return true;
 #else
@@ -530,12 +529,6 @@ initialize()
         PyCode_Type.tp_dealloc = codeDealloc;
 #endif
     });
-}
-
-bool
-hasThreadState()
-{
-    return directThreadState() != nullptr && !t_cache_destroyed;
 }
 
 void

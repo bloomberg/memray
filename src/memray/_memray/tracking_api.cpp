@@ -21,7 +21,6 @@
 #include "capture_lifetime.h"
 #include "compat.h"
 #include "exceptions.h"
-#include "greenlet_adapter.h"
 #include "hooks.h"
 #include "python_stack_capture.h"
 #include "record_writer.h"
@@ -150,7 +149,7 @@ MEMRAY_FAST_TLS thread_local bool RecursionGuard::_isActive = false;
 pthread_key_t RecursionGuard::isActiveKey;
 #endif
 
-thread_id_t
+static thread_id_t
 allocateThreadId()
 {
     static std::atomic<thread_id_t> s_tid_counter = 0;
@@ -159,6 +158,9 @@ allocateThreadId()
 
 MEMRAY_FAST_TLS thread_local thread_id_t t_native_tid = allocateThreadId();
 MEMRAY_FAST_TLS thread_local thread_id_t t_tid = t_native_tid;
+// The greenlet trace function updates this on each switch. Records follow
+// it at the next allocation, after the old thread's frames are popped.
+MEMRAY_FAST_TLS thread_local thread_id_t t_logical_tid = t_native_tid;
 
 static inline thread_id_t
 thread_id()
@@ -167,12 +169,11 @@ thread_id()
 }
 
 static void
-updateLogicalThread(Tracker& tracker, uintptr_t identity)
+updateLogicalThread(Tracker& tracker)
 {
-    const thread_id_t next = identity ? identity : t_native_tid;
-    if (next != t_tid) {
+    if (t_logical_tid != t_tid) {
         python_stack_capture::clear(tracker);
-        t_tid = next;
+        t_tid = t_logical_tid;
     }
 }
 
@@ -237,7 +238,6 @@ Tracker::Tracker(
     });
 
     bool lifetime_active = false;
-    bool identity_active = false;
     bool reference_hooks_active = false;
     bool pymalloc_hooks_active = false;
     try {
@@ -248,11 +248,8 @@ Tracker::Tracker(
             compat::withStoppedWorld([&] {
                 capture_lifetime::activate();
                 lifetime_active = true;
-                greenlet_adapter::beginTracking();
-                identity_active = true;
-                const auto identity = greenlet_adapter::currentIdentity();
-                t_tid = identity ? identity : t_native_tid;
             });
+            t_tid = t_logical_tid;
         }
 
         d_writer->setMainTidAndSkippedFrames(thread_id(), computeMainTidSkip());
@@ -296,9 +293,6 @@ Tracker::Tracker(
             if (lifetime_active) {
                 capture_lifetime::deactivate();
             }
-            if (identity_active) {
-                greenlet_adapter::endTracking();
-            }
         });
         throw;
     }
@@ -331,7 +325,6 @@ Tracker::~Tracker()
                 unregisterPymallocHooks();
             }
             capture_lifetime::deactivate();
-            greenlet_adapter::endTracking();
         });
 
         PyGILState_Release(gstate);
@@ -499,7 +492,6 @@ Tracker::childFork()
         old_tracker->unregisterPymallocHooks();
     }
     capture_lifetime::deactivate();
-    greenlet_adapter::endTracking();
 
     // If we inherited an active tracker, try to clone its record writer.
     std::unique_ptr<RecordWriter> new_writer;
@@ -568,10 +560,9 @@ Tracker::trackAllocationImpl(
         void* ptr,
         size_t size,
         hooks::Allocator func,
-        const std::optional<NativeTrace>& trace,
-        uintptr_t identity)
+        const std::optional<NativeTrace>& trace)
 {
-    updateLogicalThread(*this, identity);
+    updateLogicalThread(*this);
     registerCachedThreadName();
     python_stack_capture::emit(*this);
 
@@ -600,9 +591,9 @@ Tracker::trackAllocationImpl(
 }
 
 void
-Tracker::trackDeallocationImpl(void* ptr, size_t size, hooks::Allocator func, uintptr_t identity)
+Tracker::trackDeallocationImpl(void* ptr, size_t size, hooks::Allocator func)
 {
-    updateLogicalThread(*this, identity);
+    updateLogicalThread(*this);
     registerCachedThreadName();
     AllocationRecord record{reinterpret_cast<uintptr_t>(ptr), size, func};
     if (!d_writer->writeThreadSpecificRecord(thread_id(), record)) {
@@ -612,13 +603,9 @@ Tracker::trackDeallocationImpl(void* ptr, size_t size, hooks::Allocator func, ui
 }
 
 void
-Tracker::trackObjectImpl(
-        PyObject* obj,
-        int event,
-        const std::optional<NativeTrace>& trace,
-        uintptr_t identity)
+Tracker::trackObjectImpl(PyObject* obj, int event, const std::optional<NativeTrace>& trace)
 {
-    updateLogicalThread(*this, identity);
+    updateLogicalThread(*this);
     registerCachedThreadName();
     python_stack_capture::emit(*this);
 
@@ -973,6 +960,77 @@ Tracker::getTracker()
     return s_instance;
 }
 
+// A one-shot profile function. greenlet.settrace only affects the calling
+// thread, so this calls `install_trace` on each thread's next Python event.
+static int
+installGreenletTraceOnce(PyObject* install_trace, PyFrameObject*, int, PyObject*)
+{
+    RecursionGuard guard;
+    // Removing this profile function releases its reference to install_trace.
+    Py_INCREF(install_trace);
+    PyEval_SetProfile(nullptr, nullptr);
+    PyObject* result = PyObject_CallNoArgs(install_trace);
+    if (!result) {
+        PyErr_WriteUnraisable(install_trace);
+    }
+    Py_XDECREF(result);
+    Py_DECREF(install_trace);
+    return 0;
+}
+
+void
+Tracker::installGreenletTraceInAllThreads(PyObject* install_trace)
+{
+    assert(PyGILState_Check());
+    RecursionGuard guard;
+
+    // The caller installs the trace function in its own thread directly.
+    // Keep that thread's profile function.
+    PyThreadState* ts = PyThreadState_Get();
+    Py_tracefunc previous_func = ts->c_profilefunc;
+    PyObject* previous_obj = ts->c_profileobj;
+    Py_XINCREF(previous_obj);
+    compat::setprofileAllThreads(installGreenletTraceOnce, install_trace);
+    PyEval_SetProfile(previous_func, previous_obj);
+    Py_XDECREF(previous_obj);
+}
+
+void
+Tracker::handleGreenletSwitch(PyObject* from, PyObject* to)
+{
+    assert(PyGILState_Check());
+    RecursionGuard guard;
+
+    // Save the current TID on the old greenlet. Print errors but otherwise
+    // ignore them.
+    PyObject* tid = PyLong_FromUnsignedLong(t_logical_tid);
+    if (!tid || 0 != PyObject_SetAttrString(from, "_memray_tid", tid)) {
+        PyErr_Print();
+    }
+    Py_XDECREF(tid);
+
+    // Restore the TID from the new greenlet, or generate a new one if it
+    // doesn't have a usable one.
+    std::optional<thread_id_t> next;
+    tid = PyObject_GetAttrString(to, "_memray_tid");
+    if (!tid) {
+        // We haven't seen this greenlet before.
+        PyErr_Clear();
+    } else if (!PyLong_CheckExact(tid)) {
+        // Someone overwrote our attribute with something other than an int.
+    } else {
+        thread_id_t value = PyLong_AsUnsignedLong(tid);
+        if (value == static_cast<thread_id_t>(-1) && PyErr_Occurred()) {
+            // Someone overwrote our attribute with an out-of-range int.
+            PyErr_Clear();
+        } else {
+            next = value;
+        }
+    }
+    Py_XDECREF(tid);
+    t_logical_tid = next ? *next : allocateThreadId();
+}
+
 void
 set_up_pthread_fork_handlers()
 {
@@ -982,7 +1040,6 @@ set_up_pthread_fork_handlers()
         // need to create those keys before we install our handlers.
         RecursionGuard::initialize();
         pthread_atfork(&Tracker::prepareFork, &Tracker::parentFork, [] {
-            greenlet_adapter::childFork();
             capture_lifetime::childFork();
         });
     });

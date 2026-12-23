@@ -26,7 +26,6 @@
 
 #include "capture_lifetime.h"
 #include "compat.h"
-#include "greenlet_adapter.h"
 #include "python_stack_capture.h"
 #include "tracking_api.h"
 
@@ -141,7 +140,7 @@ struct AllocatorContext
 };
 std::atomic<AllocatorContext*> s_contexts{};
 std::atomic<AllocatorContext*> s_last_raw_context{};
-std::array<AllocatorContext*, 4> s_active_contexts{};
+std::array<AllocatorContext*, 2> s_active_contexts{};
 AllocatorContext* s_active_pymalloc_contexts[3]{};
 constexpr PyMemAllocatorDomain s_pymalloc_domains[] = {
         PYMEM_DOMAIN_RAW,
@@ -187,9 +186,6 @@ resize(void* context, void* pointer, size_t size)
     if (!allocator.callbacks.active.load(std::memory_order_acquire)) {
         return original.realloc(original.ctx, pointer, size);
     }
-    // Greenlet implementation objects do not resize. Invalidate before a
-    // realloc can release an address, even if another allocator uses it here.
-    greenlet_adapter::forgetAllocation(pointer);
     waitForReaders(allocator.domain);
     return original.realloc(original.ctx, pointer, size);
 }
@@ -209,7 +205,6 @@ release(void* context, void* pointer)
     // the setter; a GIL switch invalidates other threads' saved ancestry.
     if (allocator.domain == PYMEM_DOMAIN_MEM) python_stack_capture::invalidateMarkers();
 #endif
-    greenlet_adapter::forgetAllocation(pointer);
     // No lifetime lock remains held during the original allocator. Its
     // libc hooks can therefore retain their normal allocation records.
     waitForReaders(allocator.domain);
@@ -356,16 +351,13 @@ void
 capture_lifetime::activate()
 {
     PyMemAllocatorEx mem_original;
-    PyMemAllocatorEx obj_original;
     PyMem_GetAllocator(PYMEM_DOMAIN_MEM, &mem_original);
-    PyMem_GetAllocator(PYMEM_DOMAIN_OBJ, &obj_original);
-    // tracemalloc.stop restores these tables and can remove an outer wrapper.
-    // Protect the saved underlying allocators as well. Their contexts must
+    // tracemalloc.stop restores this table and can remove an outer wrapper.
+    // Protect the saved underlying allocator as well. Its context must
     // never contain tracemalloc's live table, which points back at these slots.
     const auto saved = savedAllocators();
     AllocatorContext* inner_mem = nullptr;
-    AllocatorContext* inner_obj = nullptr;
-    if (saved.tracing && (!validTable(saved.mem) || !validTable(saved.obj))) {
+    if (saved.tracing && !validTable(saved.mem)) {
         throw std::runtime_error("Cannot locate tracemalloc's saved memory allocators");
     }
     // tracemalloc installs callbacks before it publishes config.tracing.
@@ -375,30 +367,17 @@ capture_lifetime::activate()
         unwrapSavedAllocator(saved_mem);
         inner_mem = contextFor(PYMEM_DOMAIN_MEM, saved_mem);
     }
-    if (validTable(saved.obj)) {
-        auto saved_obj = *saved.obj;
-        unwrapSavedAllocator(saved_obj);
-        inner_obj = contextFor(PYMEM_DOMAIN_OBJ, saved_obj);
-    }
-    // Prepare both contexts before changing either allocator slot. If the
-    // second allocation fails, the original slots remain intact.
+    // Prepare every context before changing any allocator slot. If an
+    // allocation fails, the original slots remain intact.
     auto* mem = contextFor(PYMEM_DOMAIN_MEM, mem_original);
-    auto* obj = contextFor(PYMEM_DOMAIN_OBJ, obj_original);
     auto mem_wrapper = wrapperFor(*mem);
-    auto obj_wrapper = wrapperFor(*obj);
-    s_active_contexts = {mem, obj, inner_mem, inner_obj};
+    s_active_contexts = {mem, inner_mem};
     if (inner_mem) {
         inner_mem->callbacks.active.store(true, std::memory_order_release);
         *saved.mem = wrapperFor(*inner_mem);
     }
-    if (inner_obj) {
-        inner_obj->callbacks.active.store(true, std::memory_order_release);
-        *saved.obj = wrapperFor(*inner_obj);
-    }
     mem->callbacks.active.store(true, std::memory_order_release);
-    obj->callbacks.active.store(true, std::memory_order_release);
     PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &mem_wrapper);
-    PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &obj_wrapper);
 }
 
 void
@@ -408,7 +387,6 @@ capture_lifetime::deactivate()
         if (context) context->callbacks.active.store(false, std::memory_order_release);
     }
     unwrapCurrentAllocator(PYMEM_DOMAIN_MEM);
-    unwrapCurrentAllocator(PYMEM_DOMAIN_OBJ);
     // tracemalloc can also start during Tracker. Its MEM/OBJ callers are
     // attached, so setup can remove inactive wrappers while Python is stopped.
     // RAW callers can remain detached. Their immutable inactive wrappers stay.
