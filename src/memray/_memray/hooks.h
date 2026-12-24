@@ -80,7 +80,6 @@ arrow_mi_free(void* ptr) MAYBE_MISSING;
     FOR_EACH_HOOKED_FUNCTION(munmap)                                                                    \
     FOR_EACH_HOOKED_FUNCTION(dlopen)                                                                    \
     FOR_EACH_HOOKED_FUNCTION(dlclose)                                                                   \
-    FOR_EACH_HOOKED_FUNCTION(PyGILState_Ensure)                                                         \
     FOR_EACH_HOOKED_FUNCTION(free_sized)                                                                \
     FOR_EACH_HOOKED_FUNCTION(free_aligned_sized)                                                        \
     MEMRAY_ARROW_HOOKED_FUNCTIONS                                                                       \
@@ -149,12 +148,6 @@ ensureAllHooksAreValid();
 
 void
 ensureArrowHooksAreValid();
-
-void
-registerPymallocHooks() noexcept;
-
-void
-unregisterPymallocHooks() noexcept;
 
 // Allocators are roughly ordered by the likelihood of any given allocation
 // record using them. The allocators assigned 1 to 7 have a more compact
@@ -267,8 +260,14 @@ munmap(void* addr, size_t length) noexcept;
 int
 prctl(int option, ...) noexcept;
 
-PyGILState_STATE
-PyGILState_Ensure() noexcept;
+void*
+pymalloc_malloc(void* ctx, size_t size) noexcept;
+void*
+pymalloc_realloc(void* ctx, void* ptr, size_t new_size) noexcept;
+void*
+pymalloc_calloc(void* ctx, size_t nelem, size_t size) noexcept;
+void
+pymalloc_free(void* ctx, void* ptr) noexcept;
 
 int
 pyreftracer(PyObject*, compat::RefTracerEvent event, void* data) noexcept;

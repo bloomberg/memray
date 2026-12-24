@@ -121,34 +121,39 @@ ensureArrowHooksAreValid()
 
 namespace memray::intercept {
 
-template<PyMemAllocatorDomain D>
-static PyMemAllocatorEx s_orig_pymalloc_allocator;
-
-template<PyMemAllocatorDomain D>
-static void*
-pymalloc_malloc(void*, size_t size) noexcept
+void*
+pymalloc_malloc(void* ctx, size_t size) noexcept
 {
-    auto& alloc = s_orig_pymalloc_allocator<D>;
+    auto* context = static_cast<tracking_api::PymallocAllocatorContext*>(ctx);
+    const auto& alloc = context->original;
+    if (!context->active.load(std::memory_order_acquire)) {
+        return alloc.malloc(alloc.ctx, size);
+    }
     void* ptr;
     {
         tracking_api::RecursionGuard guard;
         ptr = alloc.malloc(alloc.ctx, size);
     }
-    tracking_api::Tracker::trackAllocation(ptr, size, hooks::Allocator::PYMALLOC_MALLOC);
+    if (context->active.load(std::memory_order_acquire)) {
+        tracking_api::Tracker::trackAllocation(ptr, size, hooks::Allocator::PYMALLOC_MALLOC);
+    }
     return ptr;
 }
 
-template<PyMemAllocatorDomain D>
-static void*
-pymalloc_realloc(void*, void* ptr, size_t size) noexcept
+void*
+pymalloc_realloc(void* ctx, void* ptr, size_t size) noexcept
 {
-    auto& alloc = s_orig_pymalloc_allocator<D>;
+    auto* context = static_cast<tracking_api::PymallocAllocatorContext*>(ctx);
+    const auto& alloc = context->original;
+    if (!context->active.load(std::memory_order_acquire)) {
+        return alloc.realloc(alloc.ctx, ptr, size);
+    }
     void* ret;
     {
         tracking_api::RecursionGuard guard;
         ret = alloc.realloc(alloc.ctx, ptr, size);
     }
-    if (ret) {
+    if (ret && context->active.load(std::memory_order_acquire)) {
         if (ptr) {
             tracking_api::Tracker::trackDeallocation(ptr, 0, hooks::Allocator::PYMALLOC_FREE);
         }
@@ -157,30 +162,39 @@ pymalloc_realloc(void*, void* ptr, size_t size) noexcept
     return ret;
 }
 
-template<PyMemAllocatorDomain D>
-static void*
-pymalloc_calloc(void*, size_t nelem, size_t size) noexcept
+void*
+pymalloc_calloc(void* ctx, size_t nelem, size_t size) noexcept
 {
-    auto& alloc = s_orig_pymalloc_allocator<D>;
+    auto* context = static_cast<tracking_api::PymallocAllocatorContext*>(ctx);
+    const auto& alloc = context->original;
+    if (!context->active.load(std::memory_order_acquire)) {
+        return alloc.calloc(alloc.ctx, nelem, size);
+    }
     void* ptr;
     {
         tracking_api::RecursionGuard guard;
         ptr = alloc.calloc(alloc.ctx, nelem, size);
     }
-    tracking_api::Tracker::trackAllocation(ptr, nelem * size, hooks::Allocator::PYMALLOC_CALLOC);
+    if (context->active.load(std::memory_order_acquire)) {
+        tracking_api::Tracker::trackAllocation(ptr, nelem * size, hooks::Allocator::PYMALLOC_CALLOC);
+    }
     return ptr;
 }
 
-template<PyMemAllocatorDomain D>
-static void
-pymalloc_free(void*, void* ptr) noexcept
+void
+pymalloc_free(void* ctx, void* ptr) noexcept
 {
-    auto& alloc = s_orig_pymalloc_allocator<D>;
+    auto* context = static_cast<tracking_api::PymallocAllocatorContext*>(ctx);
+    const auto& alloc = context->original;
+    if (!context->active.load(std::memory_order_acquire)) {
+        alloc.free(alloc.ctx, ptr);
+        return;
+    }
     {
         tracking_api::RecursionGuard guard;
         alloc.free(alloc.ctx, ptr);
     }
-    if (ptr) {
+    if (ptr && context->active.load(std::memory_order_acquire)) {
         tracking_api::Tracker::trackDeallocation(ptr, 0, hooks::Allocator::PYMALLOC_FREE);
     }
 }
@@ -422,9 +436,6 @@ dlopen(const char* filename, int flag) noexcept
     }
     if (ret) {
         tracking_api::Tracker::invalidate_module_cache();
-        if (filename && nullptr != strstr(filename, "/_greenlet.")) {
-            tracking_api::Tracker::beginTrackingGreenlets();
-        }
     }
     return ret;
 }
@@ -440,7 +451,9 @@ dlclose(void* handle) noexcept
         ret = MEMRAY_ORIG(dlclose)(handle);
     }
     tracking_api::NativeTrace::flushCache();
-    if (!ret) tracking_api::Tracker::invalidate_module_cache();
+    if (!ret) {
+        tracking_api::Tracker::invalidate_module_cache();
+    }
     return ret;
 }
 
@@ -568,14 +581,6 @@ prctl(int option, ...) noexcept
 }
 #endif
 
-PyGILState_STATE
-PyGILState_Ensure() noexcept
-{
-    PyGILState_STATE ret = MEMRAY_ORIG(PyGILState_Ensure)();
-    tracking_api::install_trace_function();
-    return ret;
-}
-
 int
 pyreftracer(PyObject* obj, compat::RefTracerEvent event, void* data) noexcept
 {
@@ -584,47 +589,3 @@ pyreftracer(PyObject* obj, compat::RefTracerEvent event, void* data) noexcept
 }
 
 }  // namespace memray::intercept
-
-namespace memray::hooks {
-
-template<PyMemAllocatorDomain D>
-static void
-registerPymallocHook() noexcept
-{
-    PyMemAllocatorEx alloc;
-    PyMem_GetAllocator(D, &alloc);
-    if (alloc.free == intercept::pymalloc_free<D>) {
-        // Nothing to do; our hooks are already installed.
-        return;
-    }
-
-    intercept::s_orig_pymalloc_allocator<D> = alloc;
-    // Make the saved allocator visible before our hooks are.
-    std::atomic_thread_fence(std::memory_order_seq_cst);
-
-    // Our hooks keep the original ctx, so a thread that reads a partially
-    // updated allocator struct never pairs a hook with a ctx it can't handle.
-    alloc.malloc = intercept::pymalloc_malloc<D>;
-    alloc.calloc = intercept::pymalloc_calloc<D>;
-    alloc.realloc = intercept::pymalloc_realloc<D>;
-    alloc.free = intercept::pymalloc_free<D>;
-    PyMem_SetAllocator(D, &alloc);
-}
-
-void
-registerPymallocHooks() noexcept
-{
-    registerPymallocHook<PYMEM_DOMAIN_RAW>();
-    registerPymallocHook<PYMEM_DOMAIN_MEM>();
-    registerPymallocHook<PYMEM_DOMAIN_OBJ>();
-}
-
-void
-unregisterPymallocHooks() noexcept
-{
-    PyMem_SetAllocator(PYMEM_DOMAIN_RAW, &intercept::s_orig_pymalloc_allocator<PYMEM_DOMAIN_RAW>);
-    PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &intercept::s_orig_pymalloc_allocator<PYMEM_DOMAIN_MEM>);
-    PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &intercept::s_orig_pymalloc_allocator<PYMEM_DOMAIN_OBJ>);
-}
-
-}  // namespace memray::hooks
