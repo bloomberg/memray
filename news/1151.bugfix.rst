@@ -1,0 +1,1 @@
+Fixed ``Invalid record type`` error when reading uncompressed capture files from killed processes with trailing zero padding.
