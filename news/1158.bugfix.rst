@@ -1,0 +1,1 @@
+Fix ``%%memray_flamegraph`` adding indentation to the continuation lines of multi-line strings in the profiled cell.

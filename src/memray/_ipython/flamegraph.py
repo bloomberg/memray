@@ -1,11 +1,14 @@
 import argparse
+import io
 import shlex
 import tempfile
+import tokenize
 from pathlib import Path
 from textwrap import dedent
-from textwrap import indent
 from typing import Any
 from typing import Callable
+from typing import List
+from typing import Set
 from typing import cast
 
 from IPython.core.error import UsageError
@@ -40,6 +43,40 @@ with Tracker(
 def _run_cell(shell: Any, code: str) -> None:
     run_cell = cast(Callable[[str], Any], shell.run_cell)
     run_cell(code)
+
+
+def _indent_cell(code: str) -> str:
+    """Indent code so that it can be nested inside a block.
+
+    Lines that continue a multi-line string are left alone, since indenting
+    them would change the value of the string.
+    """
+    # f-strings (3.12+) and t-strings (3.14+) are split into several tokens.
+    start_types = {
+        getattr(tokenize, name, None) for name in ("FSTRING_START", "TSTRING_START")
+    }
+    end_types = {
+        getattr(tokenize, name, None) for name in ("FSTRING_END", "TSTRING_END")
+    }
+    string_lines: Set[int] = set()
+    open_strings: List[int] = []
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(code).readline):
+            if token.type in start_types:
+                open_strings.append(token.start[0])
+            elif token.type == tokenize.STRING:
+                string_lines.update(range(token.start[0] + 1, token.end[0] + 1))
+            elif token.type in end_types:
+                start = open_strings.pop()
+                string_lines.update(range(start + 1, token.end[0] + 1))
+    except (SyntaxError, tokenize.TokenError):
+        # The cell is invalid: running it will report the error to the user.
+        pass
+
+    return "".join(
+        line if lineno in string_lines else f"    {line}"
+        for lineno, line in enumerate(io.StringIO(code), start=1)
+    )
 
 
 def _display_iframe(frame: IFrame) -> None:
@@ -173,7 +210,8 @@ class FlamegraphMagics(Magics):
             native_traces=options.native,
             trace_python_allocators=options.trace_python_allocators,
             follow_fork=options.follow_fork,
-            code=indent(cell, " " * 4),
+            # Turn magics and shell commands into Python, so it can be tokenized
+            code=_indent_cell(self.shell.transform_cell(cell)),
             file_format=file_format,
         )
         _run_cell(self.shell, code)
