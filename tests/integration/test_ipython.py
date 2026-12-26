@@ -193,3 +193,41 @@ class TestIPython:
         stdout, stderr = capsys.readouterr()
         assert "" == stdout
         assert "Can't create a temporal flame graph of temporary allocations" in stderr
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            pytest.param('s = """a\nb"""', id="string"),
+            pytest.param("s = '''a\n\n  b\n'''", id="blank lines"),
+            pytest.param('x = 1\ns = f"""{x}\nb {x}\nc"""', id="f-string"),
+            pytest.param('if True:\n    s = """a\nb"""', id="indented block"),
+            pytest.param("s = 'a\\\nb'", id="backslash continuation"),
+            pytest.param('!true\ns = """a\nb"""', id="shell command"),
+        ],
+    )
+    def test_multiline_strings_are_not_modified(self, tmpdir, statement):
+        # GIVEN
+        write = "with open('out.txt', 'w') as f:\n    f.write(s)"
+        cell = f"{statement}\n{write}"
+
+        # WHEN
+        run_in_ipython_shell(tmpdir, [cell])
+        expected = tmpdir.join("out.txt").read()
+        tmpdir.join("out.txt").remove()
+        run_in_ipython_shell(
+            tmpdir, ["%load_ext memray", f"%%memray_flamegraph\n{cell}"]
+        )
+
+        # THEN
+        assert tmpdir.join("out.txt").read() == expected
+
+    def test_syntax_error_in_profiled_cell(self, tmpdir, capsys):
+        # GIVEN
+        code = ["%load_ext memray", '%%memray_flamegraph\ns = """a']
+
+        # WHEN
+        run_in_ipython_shell(tmpdir, code)
+
+        # THEN
+        stdout, stderr = capsys.readouterr()
+        assert "SyntaxError" in stdout + stderr
