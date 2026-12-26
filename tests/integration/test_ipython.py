@@ -230,4 +230,6 @@ class TestIPython:
 
         # THEN
         stdout, stderr = capsys.readouterr()
-        assert "SyntaxError" in stdout + stderr
+        # Newer IPython versions report a SyntaxError subclass for unfinished code
+        output = stdout + stderr
+        assert "SyntaxError" in output or "_IncompleteInputError" in output
