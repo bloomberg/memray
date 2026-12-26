@@ -128,6 +128,7 @@ editable.verbose = false
 cmake.build-type = "Debug"
 
 [tool.ruff]
+extend-exclude = ["src/memray/_vendor"]
 line-length = 88
 fix = true
 
@@ -176,7 +177,7 @@ testpaths = ["tests"]
 ignore = ["src/memray/reporters/templates/assets/*.js"]
 
 [tool.mypy]
-exclude = "tests/integration/(native_extension|multithreaded_extension)/"
+exclude = "tests/integration/(native_extension|multithreaded_extension)/|src/memray/_vendor/"
 
 [tool.cibuildwheel]
 build = ["cp3{9..15}{t,}-*"]
@@ -269,7 +270,7 @@ plugins = ["Cython.Coverage"]
 source = ["src/memray", "tests/"]
 branch = true
 parallel = true
-omit = ["*__init__.py"]
+omit = ["*__init__.py", "*/memray/_vendor/*"]
 
 [tool.coverage.report]
 skip_covered = true
