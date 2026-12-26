@@ -18,6 +18,12 @@ from typing import cast
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
+
+from memray._vendoring import enable_vendored_textual
+
+# ruff: noqa: E402
+enable_vendored_textual()
+
 from textual import events
 from textual import log
 from textual.app import App

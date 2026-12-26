@@ -1,22 +1,19 @@
-from unittest.mock import patch
+import sys
 
 import pytest
 
 from memray.commands import main
 
 
-@patch("memray.commands.attach.debugger_available")
 class TestAttachSubCommand:
-    def test_memray_attach_aggregated_without_output_file(
-        self, is_debugger_available_mock, capsys
-    ):
+    def test_memray_attach_aggregated_without_output_file(self, monkeypatch, capsys):
         # GIVEN
-        is_debugger_available_mock.return_value = True
+        # Invalid arguments should be rejected before importing the live TUI.
+        monkeypatch.setitem(sys.modules, "memray.commands.live", None)
 
         # WHEN
         with pytest.raises(SystemExit):
             main(["attach", "--aggregate", "1234"])
 
         captured = capsys.readouterr()
-        print("Error", captured.err)
         assert "Can't use aggregated mode without an output file." in captured.err

@@ -175,11 +175,13 @@ class TestRunSubcommand:
         out_file = re.search("Writing profile results into (.*)", proc.stdout).group(1)
         assert (tmp_path / out_file).exists()
 
-    def test_run_does_not_import_reporting_libraries(self, tmp_path):
+    def test_run_does_not_import_reporting_libraries(self, tmp_path, monkeypatch):
         # The tracked process must not import the reporters' heavy third party
         # dependencies (rich/textual/jinja2), both to keep startup fast and to
         # avoid interfering with the copies the tracked application depends on.
         # GIVEN
+        monkeypatch.setenv("PYTHONPATH", str(tmp_path), prepend=os.pathsep)
+        (tmp_path / "textual.py").write_text("user_copy = True")
         code_file = tmp_path / "code.py"
         code_file.write_text(
             textwrap.dedent(
@@ -189,6 +191,9 @@ class TestRunSubcommand:
                 assert "jinja2" not in sys.modules
                 assert "rich" not in sys.modules
                 assert "textual" not in sys.modules
+
+                import textual
+                assert textual.user_copy
                 """
             )
         )
@@ -1102,6 +1107,50 @@ class TestSummarySubCommand:
 
         # THEN
         assert output
+
+
+@pytest.mark.parametrize("command", ["tree", "live"])
+def test_tui_uses_bundled_textual(tmp_path, monkeypatch, command):
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path), prepend=os.pathsep)
+    # A different Textual may already be installed for the user's application.
+    (tmp_path / "textual.py").write_text(
+        "raise AssertionError('imported user Textual')"
+    )
+    code = textwrap.dedent(
+        f"""
+        from importlib import metadata
+        from pathlib import Path
+
+        import memray.commands.{command}
+        import memray
+        import textual
+
+        vendor = Path(memray.__file__).parent / "_vendor"
+        assert Path(textual.__file__).parent == vendor / "textual"
+        dist = next(metadata.distributions(path=[str(vendor)]))
+        assert textual.__version__ == dist.version
+        """
+    )
+    subprocess.run([sys.executable, "-c", code], cwd=tmp_path, check=True)
+
+
+@pytest.mark.parametrize("args", [["tree", "unused.bin"], ["live", "1234"]])
+def test_tui_rejects_preloaded_textual(tmp_path, monkeypatch, args):
+    # Python startup hooks can import a different Textual before Memray runs.
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path), prepend=os.pathsep)
+    (tmp_path / "sitecustomize.py").write_text("import textual")
+    textual = tmp_path / "textual.py"
+    textual.touch()
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "memray", *args],
+        capture_output=True,
+        text=True,
+    )
+
+    assert proc.returncode == 1
+    assert f"Textual was already imported from {textual}" in proc.stderr
+    assert "Traceback" not in proc.stderr
 
 
 class TestTreeSubCommand:

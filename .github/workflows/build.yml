@@ -30,6 +30,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          python3 tools/vendor_textual.py
       - name: Check for changes
         run: |
           git add -u

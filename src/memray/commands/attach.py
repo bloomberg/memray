@@ -415,6 +415,9 @@ class _DebuggerCommand:
 
 class AttachCommand(_DebuggerCommand):
     def run(self, args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+        if args.aggregate and not args.output:
+            parser.error("Can't use aggregated mode without an output file.")
+
         verbose = args.verbose
         mode: TrackingMode = "ACTIVATE"
         duration = None
@@ -427,18 +430,19 @@ class AttachCommand(_DebuggerCommand):
 
         destination: memray.Destination
         if args.output:
-            live_port = None
+            live_session = None
             destination = memray.FileDestination(
                 path=os.path.abspath(args.output),
                 overwrite=args.force,
                 compress_on_exit=not args.no_compress,
             )
         else:
-            live_port = _get_free_port()
-            destination = memray.SocketDestination(server_port=live_port)
+            # Check the TUI imports before asking the target to wait for a
+            # connection. File-only attaches never need Textual.
+            from .live import LiveCommand
 
-        if args.aggregate and not args.output:
-            parser.error("Can't use aggregated mode without an output file.")
+            destination = memray.SocketDestination(server_port=_get_free_port())
+            live_session = (LiveCommand(), destination.server_port)
 
         file_format = (
             "file_format=memray.FileFormat.AGGREGATED_ALLOCATIONS"
@@ -464,7 +468,7 @@ class AttachCommand(_DebuggerCommand):
         )
         client.shutdown(socket.SHUT_WR)
 
-        if not live_port:
+        if live_session is None:
             err = recvall(client)
             if err:
                 raise MemrayCommandError(
@@ -478,6 +482,8 @@ class AttachCommand(_DebuggerCommand):
                 )
             return
 
+        live, live_port = live_session
+
         # If an error prevents the tracked process from binding a server to
         # live_port, the TUI will hang forever trying to connect. Handle this
         # by spawning a background thread that watches for an error report over
@@ -488,13 +494,6 @@ class AttachCommand(_DebuggerCommand):
         # already exited. If so we must ignore the extra KeyboardInterrupt.
         error_reader = ErrorReaderThread(client)
         error_reader.start()
-
-        # Imported lazily so that `memray attach -o <file>` (which never shows
-        # the live TUI) doesn't import the TUI, and therefore doesn't import
-        # textual/rich.
-        from .live import LiveCommand
-
-        live = LiveCommand()
 
         with contextlib.suppress(KeyboardInterrupt):
             try:

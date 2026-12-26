@@ -15,6 +15,12 @@ from typing import Tuple
 
 from rich.style import Style
 from rich.text import Text
+
+from memray._vendoring import enable_vendored_textual
+
+# ruff: noqa: E402
+enable_vendored_textual()
+
 from textual import binding
 from textual import work
 from textual.app import App
