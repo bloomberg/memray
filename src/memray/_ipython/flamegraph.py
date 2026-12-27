@@ -137,6 +137,18 @@ def argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_STRING_START_TOKENS = {
+    getattr(tokenize, name)
+    for name in ("FSTRING_START", "TSTRING_START")
+    if hasattr(tokenize, name)
+}
+_STRING_END_TOKENS = {
+    getattr(tokenize, name)
+    for name in ("FSTRING_END", "TSTRING_END")
+    if hasattr(tokenize, name)
+}
+
+
 def _indent_cell(cell: str, prefix: str) -> str:
     """Indent every logical line of a cell, leaving multi-line strings alone.
 
@@ -151,10 +163,19 @@ def _indent_cell(cell: str, prefix: str) -> str:
     except (SyntaxError, tokenize.TokenError):
         return indent(cell, prefix)
 
-    continued_string_lines = set()
+    continued_string_lines: set[int] = set()
+    string_starts: list[int] = []
     for token in tokens:
-        if token.type == tokenize.STRING and token.end[0] > token.start[0]:
+        if token.type == tokenize.STRING:
             continued_string_lines.update(range(token.start[0] + 1, token.end[0] + 1))
+        elif token.type in _STRING_START_TOKENS:
+            # Python 3.12 and later tokenize an f-string into several tokens,
+            # so the lines it spans are found from its start and end tokens.
+            string_starts.append(token.start[0])
+        elif token.type in _STRING_END_TOKENS and string_starts:
+            continued_string_lines.update(
+                range(string_starts.pop() + 1, token.end[0] + 1)
+            )
 
     lines = []
     for lineno, line in enumerate(cell.splitlines(keepends=True), start=1):
