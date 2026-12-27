@@ -528,6 +528,25 @@ def test_determine_output(input, expected, factory):
     assert command.determine_output_filename(Path(input)) == Path(expected)
 
 
+def test_validate_filenames_expands_home_in_output(tmp_path, monkeypatch):
+    # GIVEN
+    monkeypatch.setenv("HOME", str(tmp_path))
+    results = tmp_path / "result.bin"
+    results.write_bytes(b"")
+    existing = tmp_path / "r.html"
+    existing.write_text("keep")
+
+    command = FlamegraphCommand()
+
+    # WHEN/THEN
+    with pytest.raises(MemrayCommandError, match="File already exists"):
+        command.validate_filenames("~/r.html", str(results))
+
+    # AND
+    _, output = command.validate_filenames("~/r.html", str(results), overwrite=True)
+    assert output == existing
+
+
 class TestTreeSubCommand:
     @staticmethod
     def get_prepared_parser():
