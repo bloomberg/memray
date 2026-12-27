@@ -1,7 +1,9 @@
+import sys
 from pathlib import Path
 
 import pytest
 
+from memray import FileReader
 from memray import Tracker
 from memray._test import rss_from_proc_status
 from tests.utils import skip_if_macos
@@ -67,3 +69,18 @@ def test_rss_from_proc_status_includes_hugetlb_pages():
         )
         == (128 + 64) * 1024
     )
+
+
+def test_tracker_records_undecodable_argv_and_sys_path(tmpdir, monkeypatch):
+    # GIVEN
+    output = Path(tmpdir) / "test.bin"
+    monkeypatch.setattr(sys, "argv", ["memray", "run", "v.py", "\udcff"])
+    monkeypatch.setattr(sys, "path", [str(tmpdir), "/tmp/\udcff"] + sys.path)
+
+    # WHEN
+    with Tracker(output):
+        pass
+
+    # THEN
+    command_line = FileReader(output).metadata.command_line
+    assert "\\udcff" in command_line
