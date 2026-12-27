@@ -2154,7 +2154,9 @@ class TestTransformSubCommands:
 
 
 @pytest.mark.parametrize("report", ["flamegraph", "table"])
-def test_reports_are_written_as_utf8_in_a_non_utf8_locale(tmp_path, simple_test_file, report):
+def test_reports_are_written_as_utf8_in_a_non_utf8_locale(
+    tmp_path, simple_test_file, report
+):
     # The templates contain non-ASCII characters (the moon emoji) and the
     # reports declare <meta charset="utf-8">, so the output must be written as
     # UTF-8 no matter what the process locale is.
@@ -2163,7 +2165,15 @@ def test_reports_are_written_as_utf8_in_a_non_utf8_locale(tmp_path, simple_test_
     env.update({"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"})
     capture = tmp_path / "output.bin"
     subprocess.run(
-        [sys.executable, "-m", "memray", "run", "-o", str(capture), str(simple_test_file)],
+        [
+            sys.executable,
+            "-m",
+            "memray",
+            "run",
+            "-o",
+            str(capture),
+            str(simple_test_file),
+        ],
         check=True,
         capture_output=True,
         env=env,
