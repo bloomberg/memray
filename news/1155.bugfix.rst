@@ -1,0 +1,1 @@
+Write ``memray flamegraph``, ``memray table`` and ``memray stats --json`` output as UTF-8 so reports no longer fail in a non-UTF-8 locale.
