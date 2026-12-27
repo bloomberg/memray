@@ -1,0 +1,1 @@
+Fix ``%%memray_flamegraph`` changing the value of multi-line string literals in the profiled cell, and failing to run the cell at all when a string literal contained a line that was not valid Python on its own.

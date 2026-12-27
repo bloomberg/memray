@@ -193,3 +193,31 @@ class TestIPython:
         stdout, stderr = capsys.readouterr()
         assert "" == stdout
         assert "Can't create a temporal flame graph of temporary allocations" in stderr
+
+    @pytest.mark.parametrize(
+        "literal, expected",
+        [
+            pytest.param('"""first\nsecond"""', "first\nsecond", id="triple-quoted"),
+            pytest.param("'''first\nsecond'''", "first\nsecond", id="triple-single"),
+            pytest.param('"""first\n    second"""', "first\n    second", id="indented"),
+            pytest.param('f"""first\n{1 + 1}"""', "first\n2", id="f-string"),
+            pytest.param('b"""first\nsecond"""', b"first\nsecond", id="bytes"),
+        ],
+    )
+    def test_multiline_strings_keep_their_value(self, tmpdir, literal, expected):
+        """Multiline string literals are not reindented by the cell magic."""
+        # GIVEN
+        code = [
+            "%load_ext memray",
+            f"""\
+%%memray_flamegraph
+value = {literal}
+open("value.txt", "w").write(repr(value))
+""",
+        ]
+
+        # WHEN
+        run_in_ipython_shell(tmpdir, code)
+
+        # THEN
+        assert tmpdir.join("value.txt").read() == repr(expected)

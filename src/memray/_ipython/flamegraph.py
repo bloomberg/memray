@@ -1,6 +1,8 @@
 import argparse
+import io
 import shlex
 import tempfile
+import tokenize
 from pathlib import Path
 from textwrap import dedent
 from textwrap import indent
@@ -135,6 +137,34 @@ def argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _indent_cell(cell: str, prefix: str) -> str:
+    """Indent every logical line of a cell, leaving multi-line strings alone.
+
+    The cell is nested inside a ``with Tracker(...)`` block, so it has to be
+    indented. Indenting the continuation lines of a string literal changes the
+    value of that string, so those lines are found with the tokenizer and left
+    as they are. If the cell cannot be tokenized, fall back to indenting every
+    line: running the cell then reports the syntax error as usual.
+    """
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(cell).readline))
+    except (SyntaxError, tokenize.TokenError):
+        return indent(cell, prefix)
+
+    continued_string_lines = set()
+    for token in tokens:
+        if token.type == tokenize.STRING and token.end[0] > token.start[0]:
+            continued_string_lines.update(range(token.start[0] + 1, token.end[0] + 1))
+
+    lines = []
+    for lineno, line in enumerate(cell.splitlines(keepends=True), start=1):
+        if lineno in continued_string_lines or not line.strip():
+            lines.append(line)
+        else:
+            lines.append(prefix + line)
+    return "".join(lines)
+
+
 @magics_class
 class FlamegraphMagics(Magics):
     @_typed_cell_magic
@@ -173,7 +203,7 @@ class FlamegraphMagics(Magics):
             native_traces=options.native,
             trace_python_allocators=options.trace_python_allocators,
             follow_fork=options.follow_fork,
-            code=indent(cell, " " * 4),
+            code=_indent_cell(cell, " " * 4),
             file_format=file_format,
         )
         _run_cell(self.shell, code)
