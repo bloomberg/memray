@@ -436,6 +436,13 @@ class Header(Widget):
         self.pid = pid
         self.command_line = cmd_line
 
+    def on_mount(self) -> None:
+        # The duration counts from when the view is shown, which is after the
+        # viewer has connected. The class level default is when this module was
+        # imported, and memray live imports it before it waits for a connection.
+        self.start = datetime.now()
+        self.last_update = self.start
+
     def compose(self) -> ComposeResult:
         header_metadata = HorizontalScroll(
             Container(
