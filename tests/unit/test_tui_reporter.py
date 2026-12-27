@@ -1202,8 +1202,6 @@ def test_unmerge_threads(compare):
     )
 
 
-
-
 def test_header_duration_starts_when_the_view_is_shown():
     """Regression test for https://github.com/bloomberg/memray/issues/1157.
 
