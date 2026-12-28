@@ -4,8 +4,6 @@ import textwrap
 import threading
 from pathlib import Path
 
-import pytest
-
 from memray import AllocatorType
 from memray import FileReader
 from memray import Tracker
@@ -101,10 +99,12 @@ def test_thread_name(tmpdir):
     assert "my thread name" == valloc.thread_name
 
 
-@pytest.mark.parametrize("surrogate", ["\\udcff", "\\ud800"])
-def test_thread_name_with_lone_surrogate(tmp_path, surrogate):
+def test_thread_name_with_lone_surrogates(tmp_path):
     # GIVEN
     output = tmp_path / "test.bin"
+    # A low surrogate "surrogateescape" can encode, then a high one it can't.
+    thread_name = "orig \udcff and \ud800"
+    new_thread_name = "renamed \udcff and \ud800"
     script = textwrap.dedent(
         f"""
         import threading
@@ -118,12 +118,12 @@ def test_thread_name_with_lone_surrogate(tmp_path, surrogate):
         def allocating_function():
             allocator.valloc(1234)
             allocator.free()
-            threading.current_thread().name = "renamed {surrogate}"
+            threading.current_thread().name = {new_thread_name!r}
             allocator.valloc(1234)
             allocator.free()
 
         with Tracker({str(output)!r}):
-            t = threading.Thread(target=allocating_function, name="bad {surrogate}")
+            t = threading.Thread(target=allocating_function, name={thread_name!r})
             t.start()
             t.join()
 
@@ -143,9 +143,8 @@ def test_thread_name_with_lone_surrogate(tmp_path, surrogate):
 
     # THEN
     assert proc.returncode == 0, proc.stderr
-    escaped = surrogate.replace("\\", "\\\\")
-    assert f"bad {escaped}" in proc.stdout
-    assert f"renamed {escaped}" in proc.stdout
+    assert repr(r"orig \udcff and \ud800") in proc.stdout
+    assert repr(r"renamed \udcff and \ud800") in proc.stdout
 
 
 def test_setting_python_thread_name(tmpdir):
