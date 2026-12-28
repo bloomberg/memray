@@ -1,3 +1,6 @@
+import subprocess
+import sys
+import textwrap
 import threading
 from pathlib import Path
 
@@ -94,6 +97,54 @@ def test_thread_name(tmpdir):
     (valloc,) = vallocs
     assert valloc.size == 1234
     assert "my thread name" == valloc.thread_name
+
+
+def test_thread_name_with_lone_surrogates(tmp_path):
+    # GIVEN
+    output = tmp_path / "test.bin"
+    # A low surrogate "surrogateescape" can encode, then a high one it can't.
+    thread_name = "orig \udcff and \ud800"
+    new_thread_name = "renamed \udcff and \ud800"
+    script = textwrap.dedent(
+        f"""
+        import threading
+
+        from memray import FileReader
+        from memray import Tracker
+        from memray._test import MemoryAllocator
+
+        allocator = MemoryAllocator()
+
+        def allocating_function():
+            allocator.valloc(1234)
+            allocator.free()
+            threading.current_thread().name = {new_thread_name!r}
+            allocator.valloc(1234)
+            allocator.free()
+
+        with Tracker({str(output)!r}):
+            t = threading.Thread(target=allocating_function, name={thread_name!r})
+            t.start()
+            t.join()
+
+        print([
+            record.thread_name
+            for record in FileReader({str(output)!r}).get_allocation_records()
+            if record.size == 1234
+        ])
+        """
+    )
+
+    # WHEN
+    # A subprocess, because the failure mode is Thread.start() never returning
+    proc = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
+    )
+
+    # THEN
+    assert proc.returncode == 0, proc.stderr
+    assert repr(r"orig \udcff and \ud800") in proc.stdout
+    assert repr(r"renamed \udcff and \ud800") in proc.stdout
 
 
 def test_setting_python_thread_name(tmpdir):

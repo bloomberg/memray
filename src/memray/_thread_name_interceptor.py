@@ -20,4 +20,7 @@ class ThreadNameInterceptor:
         ident = instance.__dict__.get("_ident")
         name = instance.__dict__.get("_name")
         if ident is not None and name is not None:
-            self._callback(ident, name)
+            # A thread name may contain lone surrogates, which can't be encoded
+            # as UTF-8. Raising here would break the program being tracked.
+            encoded = name.encode("utf-8", "backslashreplace")
+            self._callback(ident, encoded.decode("utf-8"))
