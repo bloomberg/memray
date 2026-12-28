@@ -109,12 +109,15 @@ FileSource::findReadableSize()
                 break;
             }
         }
-        if (d_readable_size) {
+        if (d_readable_size != -1) {
             break;
         }
         scan_end = scan_start;
         // Only allocate the full buffer if the last byte wasn't a TRAILER.
         buffer.resize(buffer_size);
+    }
+    if (d_readable_size == -1 && scan_end == 0) {
+        d_readable_size = 0;
     }
 
     d_raw_stream->clear();
