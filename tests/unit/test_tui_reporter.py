@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import time
 from io import StringIO
 from typing import Awaitable
 from typing import Callable
@@ -1199,3 +1200,30 @@ def test_unmerge_threads(compare):
         run_before=run_before,
         terminal_size=(150, 24),
     )
+
+
+def test_header_duration_starts_when_the_view_is_shown():
+    """Regression test for https://github.com/bloomberg/memray/issues/1157.
+
+    The duration must not count from when memray.reporters.tui was imported,
+    because memray live imports it and then waits for a connection.
+    """
+    # GIVEN
+    reader = MockReader([], pid=999)
+    app = MockApp(reader)
+    started = {}
+
+    # WHEN
+    async def run_test():
+        connected = datetime.datetime.now()
+        time.sleep(0.1)  # the viewer waits for a connection before showing the TUI
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            header = pilot.app.screen.query_one("Header")
+            started["header"] = header.start
+            started["connected"] = connected
+
+    async_run(run_test())
+
+    # THEN
+    assert started["header"] >= started["connected"] + datetime.timedelta(seconds=0.1)
