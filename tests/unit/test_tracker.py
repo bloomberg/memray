@@ -82,4 +82,4 @@ def test_tracker_records_undecodable_argv(tmpdir, monkeypatch):
 
     # THEN
     command_line = FileReader(output).metadata.command_line
-    assert "\\udcff" in command_line
+    assert command_line == "memray run v.py \\udcff"

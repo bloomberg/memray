@@ -695,22 +695,6 @@ MemorySnapshot = collections.namedtuple("MemorySnapshot", "time rss heap")
 tracker_creation_lock = threading.Lock()
 
 
-def _escape_undecodable(s: str) -> str:
-    """Escape lone surrogates so the text can be stored as UTF-8 in the capture.
-
-    sys.argv can hold surrogate escapes for command line bytes that are not
-    valid UTF-8. Converting such a str to the C++ std::string used by the capture
-    header raises UnicodeEncodeError, so the process never starts tracking.
-    Escape the surrogates instead: the command line is only ever shown to a
-    human, so readable text that keeps tracking working is enough.
-    """
-    try:
-        s.encode("utf-8")
-    except UnicodeEncodeError:
-        return s.encode("utf-8", "backslashreplace").decode("utf-8")
-    return s
-
-
 cdef class Tracker:
     """Context manager for tracking memory allocations in a Python script.
 
@@ -811,7 +795,14 @@ cdef class Tracker:
                 f"Current version: {'.'.join(map(str, sys.version_info[:3]))}"
             )
 
-        cdef cppstring command_line = _escape_undecodable(" ".join(sys.argv))
+        # Our recorded command_line must be valid UTF-8, but there may be
+        # non-UTF-8 arguments in `sys.argv`, which Python will have decoded
+        # with `os.fsdecode` into a `str` that cannot be UTF-8 encoded. Since
+        # command_line is only ever used for human-readable output, we can use
+        # the `backslashreplace` encoding, which will render lone surrogates as
+        # ambiguous `\uXXXX` escape sequences.
+        escaped_command_line = " ".join(sys.argv).encode("utf-8", "backslashreplace")
+        cdef cppstring command_line = escaped_command_line
 
         # Record the traced process's search paths. Reporters will use them for
         # classifying filenames to module names.
