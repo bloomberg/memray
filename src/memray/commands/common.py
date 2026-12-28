@@ -249,7 +249,7 @@ class HighWatermarkCommand:
                 exit_code=1,
             )
 
-        with open(os.fspath(output_file.expanduser()), "w") as f:
+        with open(os.fspath(output_file.expanduser()), "w", encoding="utf-8") as f:
             reporter.render(
                 outfile=f,
                 metadata=reader.metadata,

@@ -1548,7 +1548,9 @@ class TestReporterSubCommands:
     @pytest.mark.parametrize("report", ["flamegraph", "table"])
     def test_report_leaks_argument(self, tmp_path, report):
         results_file = write_sample_capture(tmp_path / "result.bin")
-        output_file = tmp_path / "output.html"
+        # Check that reports are written as UTF-8 even in non-UTF-8 locales
+        env = os.environ.copy()
+        env.update({"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"})
 
         # WHEN
         subprocess.run(
@@ -1563,12 +1565,14 @@ class TestReporterSubCommands:
             check=True,
             capture_output=True,
             text=True,
+            env=env,
         )
 
         # THEN
         output_file = tmp_path / f"memray-{report}-result.html"
         assert output_file.exists()
-        output = output_file.read_text()
+        output = output_file.read_text(encoding="utf-8")
+        assert "\N{CRESCENT MOON}" in output  # moon emoji from base.html
         assert "allocate_leaked" in output
         assert "allocate_freed_after_peak" not in output
 
