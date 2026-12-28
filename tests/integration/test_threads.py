@@ -1,5 +1,10 @@
+import subprocess
+import sys
+import textwrap
 import threading
 from pathlib import Path
+
+import pytest
 
 from memray import AllocatorType
 from memray import FileReader
@@ -94,6 +99,53 @@ def test_thread_name(tmpdir):
     (valloc,) = vallocs
     assert valloc.size == 1234
     assert "my thread name" == valloc.thread_name
+
+
+@pytest.mark.parametrize("surrogate", ["\\udcff", "\\ud800"])
+def test_thread_name_with_lone_surrogate(tmp_path, surrogate):
+    # GIVEN
+    output = tmp_path / "test.bin"
+    script = textwrap.dedent(
+        f"""
+        import threading
+
+        from memray import FileReader
+        from memray import Tracker
+        from memray._test import MemoryAllocator
+
+        allocator = MemoryAllocator()
+
+        def allocating_function():
+            allocator.valloc(1234)
+            allocator.free()
+            threading.current_thread().name = "renamed {surrogate}"
+            allocator.valloc(1234)
+            allocator.free()
+
+        with Tracker({str(output)!r}):
+            t = threading.Thread(target=allocating_function, name="bad {surrogate}")
+            t.start()
+            t.join()
+
+        print([
+            record.thread_name
+            for record in FileReader({str(output)!r}).get_allocation_records()
+            if record.size == 1234
+        ])
+        """
+    )
+
+    # WHEN
+    # A subprocess, because the failure mode is Thread.start() never returning
+    proc = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
+    )
+
+    # THEN
+    assert proc.returncode == 0, proc.stderr
+    escaped = surrogate.replace("\\", "\\\\")
+    assert f"bad {escaped}" in proc.stdout
+    assert f"renamed {escaped}" in proc.stdout
 
 
 def test_setting_python_thread_name(tmpdir):

@@ -1,0 +1,1 @@
+Fix programs hanging under Memray when a thread name contains a lone surrogate. Such characters are now shown escaped in reports.
