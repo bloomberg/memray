@@ -153,7 +153,7 @@ class HighWatermarkCommand:
             output
             if output is not None
             else self.determine_output_filename(result_path)
-        )
+        ).expanduser()
         if not overwrite and output_file.exists():
             raise MemrayCommandError(
                 f"File already exists, will not overwrite without --force:"
