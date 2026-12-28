@@ -1,9 +1,10 @@
 import argparse
+import ast
+import itertools
 import shlex
 import tempfile
 from pathlib import Path
 from textwrap import dedent
-from textwrap import indent
 from typing import Any
 from typing import Callable
 from typing import cast
@@ -24,22 +25,65 @@ _typed_cell_magic = cast(
     cell_magic,
 )
 
-TEMPLATE = """\
-from memray import Tracker, FileFormat
-with Tracker(
-    "{dump_file!s}",
-    native_traces={native_traces},
-    trace_python_allocators={trace_python_allocators},
-    follow_fork={follow_fork},
-    file_format=FileFormat.{file_format},
-) as tracker:
-{code}
-"""
+# An AST transformer replaces the `pass` with the profiled cell's statements.
+# The user's line numbers and source indenting are preserved for tracebacks.
+# Using `__import__` lets us avoid leaking names into the user's namespace.
+# The template is one line to minimize line number collisions with user code.
+TEMPLATE = " ".join(
+    [
+        'with __import__("memray").Tracker(',
+        "{dump_file!r},",
+        "native_traces={native_traces},",
+        "trace_python_allocators={trace_python_allocators},",
+        "follow_fork={follow_fork},",
+        'file_format=__import__("memray").FileFormat.{file_format}',
+        "): pass",
+    ]
+)
 
 
-def _run_cell(shell: Any, code: str) -> None:
-    run_cell = cast(Callable[[str], Any], shell.run_cell)
-    run_cell(code)
+class _WrapCellInTracker:
+    """An IPython AST transformer that nests a cell inside TEMPLATE's `with`.
+
+    It only transforms the first cell it sees, which is the one being profiled.
+    """
+
+    def __init__(self, tracker_source: str) -> None:
+        self.with_stmt = cast(ast.With, ast.parse(tracker_source).body[0])
+        self.first = True
+
+    def visit(self, module: ast.Module) -> ast.Module:
+        if not self.first:
+            return module  # Every cell but the first is left alone
+        self.first = False
+
+        # A docstring and `from __future__` imports must stay at the start.
+        has_docstring = ast.get_docstring(module, clean=False) is not None
+        docstring = module.body[:1] if has_docstring else []
+        future_imports = list(
+            itertools.takewhile(
+                lambda stmt: (
+                    isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__"
+                ),
+                module.body[len(docstring) :],
+            )
+        )
+        rest = module.body[len(docstring) + len(future_imports) :]
+        if rest:
+            self.with_stmt.body = rest
+        module.body = [*docstring, *future_imports, self.with_stmt]
+        return module
+
+
+def _run_cell_in_tracker(shell: Any, cell: str, tracker_source: str) -> None:
+    transformer = _WrapCellInTracker(tracker_source)
+    shell.ast_transformers.append(transformer)
+    try:
+        shell.run_cell(cell)
+    finally:
+        # IPython unregisters a transformer itself if its `visit` raises.
+        if transformer in shell.ast_transformers:
+            shell.ast_transformers.remove(transformer)
 
 
 def _display_iframe(frame: IFrame) -> None:
@@ -167,16 +211,17 @@ class FlamegraphMagics(Magics):
         tempdir = Path(tempfile.mkdtemp(dir=results_dir))
         if tempdir.is_absolute():
             tempdir = tempdir.relative_to(Path.cwd())
-        dump_file = Path(tempdir) / "memray.dump"
-        code = TEMPLATE.format(
-            dump_file=dump_file,
+        dump_file = tempdir / "memray.dump"
+        tracker_source = TEMPLATE.format(
+            dump_file=str(dump_file),
             native_traces=options.native,
             trace_python_allocators=options.trace_python_allocators,
             follow_fork=options.follow_fork,
-            code=indent(cell, " " * 4),
             file_format=file_format,
         )
-        _run_cell(self.shell, code)
+        _run_cell_in_tracker(self.shell, cell, tracker_source)
+        if not dump_file.exists():
+            return  # The cell never ran, probably because of a syntax error.
 
         merge_threads = not options.split_threads
 

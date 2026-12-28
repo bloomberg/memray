@@ -1,4 +1,6 @@
 import os
+import sys
+from textwrap import dedent
 
 import pytest
 from IPython.core.displaypub import CapturingDisplayPublisher
@@ -193,3 +195,189 @@ class TestIPython:
         stdout, stderr = capsys.readouterr()
         assert "" == stdout
         assert "Can't create a temporal flame graph of temporary allocations" in stderr
+
+    def test_cell_code_is_not_modified(self, tmpdir, capsys):
+        """Test that profiling a cell doesn't change the values of its
+        multi-line strings."""
+        # GIVEN
+        code = [
+            "%load_ext memray",
+            dedent(
+                r"""
+                %%memray_flamegraph
+                s1 = '''a
+                b'''
+                s2 = f'''{s1}
+                c'''
+                s3 = 'd\
+                 e'
+                """
+            ),
+            "print(repr(s1), repr(s2), repr(s3))",
+        ]
+
+        # WHEN
+        run_in_ipython_shell(tmpdir, code)
+
+        # THEN
+        stdout, _ = capsys.readouterr()
+        assert "'a\\nb' 'a\\nb\\nc' 'd e'" in stdout
+
+    def test_ipython_syntax_in_profiled_cell(self, tmpdir, capsys):
+        # GIVEN
+        code = [
+            "%load_ext memray",
+            """
+            %%memray_flamegraph
+            import os
+            cwd = %pwd
+            print("cwd matches:", cwd == os.getcwd())
+            """,
+        ]
+
+        # WHEN
+        html = run_in_ipython_shell(tmpdir, code)
+
+        # THEN
+        assert html is not None
+        assert "flamegraph.html" in html
+        stdout, _ = capsys.readouterr()
+        assert "cwd matches: True" in stdout
+
+    def test_top_level_await_in_profiled_cell(self, tmpdir, capsys):
+        # GIVEN
+        code = [
+            "%load_ext memray",
+            """
+            %%memray_flamegraph
+            import asyncio
+            x = await asyncio.sleep(0, result="successfully")
+            print("awaited", x)
+            """,
+        ]
+
+        # WHEN
+        html = run_in_ipython_shell(tmpdir, code)
+
+        # THEN
+        assert html is not None
+        assert "flamegraph.html" in html
+        stdout, _ = capsys.readouterr()
+        assert "awaited successfully" in stdout
+
+    def test_syntax_error_in_profiled_cell(self, tmpdir, capsys):
+        # GIVEN
+        code = [
+            "%load_ext memray",
+            """
+            %%memray_flamegraph
+            x = )
+            """,
+        ]
+
+        # WHEN
+        html = run_in_ipython_shell(tmpdir, code)
+
+        # THEN
+        assert html is None
+        stdout, stderr = capsys.readouterr()
+        assert "SyntaxError" in stdout
+        assert "Results saved to" not in stdout + stderr
+        assert "Traceback" not in stdout + stderr
+
+    def test_line_numbers_in_profiled_cell(self, tmpdir):
+        # GIVEN
+        code = [
+            "%load_ext memray",
+            dedent(
+                """\
+                %%memray_flamegraph
+                x = 1
+                1/0
+                """
+            ),
+        ]
+
+        # WHEN
+        run_in_ipython_shell(tmpdir, code)
+
+        # THEN
+        tb = sys.last_traceback
+        assert tb is not None
+        while tb.tb_next is not None:
+            tb = tb.tb_next
+        assert tb.tb_lineno == 2
+
+    @pytest.mark.parametrize(
+        "header",
+        [
+            pytest.param("", id="no docstring"),
+            pytest.param('# A comment\n"A docstring."', id="docstring"),
+        ],
+    )
+    def test_future_import_in_profiled_cell(self, tmpdir, capsys, header):
+        # GIVEN
+        code = [
+            "%load_ext memray",
+            dedent(
+                """\
+                %%memray_flamegraph
+                {header}
+                from __future__ import print_function
+                x = "a" * 10000
+                """
+            ).format(header=header),
+        ]
+
+        # WHEN
+        html = run_in_ipython_shell(tmpdir, code)
+
+        # THEN
+        assert html is not None
+        stdout, stderr = capsys.readouterr()
+        assert "Error" not in stdout + stderr
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param('"Just a docstring."', id="docstring only"),
+            pytest.param("from __future__ import absolute_import", id="future only"),
+            pytest.param(
+                '"A docstring."\nfrom __future__ import absolute_import',
+                id="docstring and future",
+            ),
+        ],
+    )
+    def test_cell_with_no_statements_to_wrap(self, tmpdir, capsys, body):
+        # GIVEN
+        code = [
+            "%load_ext memray",
+            "%%memray_flamegraph\n" + body,
+        ]
+
+        # WHEN
+        html = run_in_ipython_shell(tmpdir, code)
+
+        # THEN
+        assert html is not None
+        stdout, stderr = capsys.readouterr()
+        assert "Error" not in stdout + stderr
+
+    def test_profiling_does_not_add_names_to_namespace(self, tmpdir, capsys):
+        # GIVEN
+        code = [
+            "%load_ext memray",
+            "names_before = set(dir())",
+            """
+            %%memray_flamegraph
+            x = "a" * 10000
+            """,
+            "print('new names:', sorted(set(dir()) - names_before))",
+        ]
+
+        # WHEN
+        run_in_ipython_shell(tmpdir, code)
+
+        # THEN
+        stdout, _ = capsys.readouterr()
+        assert "new names: ['names_before', 'x']" in stdout
