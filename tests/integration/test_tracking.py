@@ -703,6 +703,48 @@ class TestHighWatermark:
         assert record.size == 2048
         assert record.n_allocations == 2
 
+    @pytest.mark.parametrize("merge_threads", [True, False])
+    def test_allocation_counts_when_merging_threads(
+        self, tmp_path, file_format, merge_threads
+    ):
+        # GIVEN
+        allocators = []
+        output = tmp_path / "test.bin"
+        # Keeps both threads alive together, so they get different thread ids
+        barrier = threading.Barrier(2)
+
+        def allocate():
+            for _ in range(2):
+                allocator = MemoryAllocator()
+                allocators.append(allocator)
+                allocator.valloc(1024)
+            barrier.wait()
+
+        # WHEN
+        with Tracker(output, file_format=file_format):
+            threads = [threading.Thread(target=allocate) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+            for allocator in allocators:
+                allocator.free()
+
+        # THEN
+        reader = FileReader(output)
+        peak_allocations = list(
+            filter_relevant_allocations(
+                reader.get_high_watermark_allocation_records(
+                    merge_threads=merge_threads
+                )
+            )
+        )
+        expected = [(4, 4096)] if merge_threads else [(2, 2048), (2, 2048)]
+        assert [
+            (record.n_allocations, record.size) for record in peak_allocations
+        ] == expected
+
     def test_aggregation_same_python_stack_and_same_native_stack(
         self, tmp_path, file_format
     ):

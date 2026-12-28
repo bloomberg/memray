@@ -195,6 +195,17 @@ cdef native_stack_trace(
     return reader.Py_GetNativeStackFrame(native_stack_id, generation, max_stacks)
 
 
+cpdef bint _eval_frame_may_be_inlined(int python_version):
+    # In tail calling interpreters, _PyEval_EvalFrameDefault used to be inlined
+    # into most of its callers, so we needed to search for _TAIL_CALL_*
+    # opcode handlers. This was fixed in 3.14.11, 3.15.3, and 3.16.0a3.
+    return (
+        (0x030E0000 <= python_version < 0x030E0B00)    # [3.14.0a0, 3.14.11)
+        or (0x030F0000 <= python_version < 0x030F0300) # [3.15.0a0, 3.15.3)
+        or (0x03100000 <= python_version < 0x031000A3) # [3.16.0a0, 3.16.0a3)
+    )
+
+
 cdef hybrid_stack_trace(
     RecordReader* reader,
     tid,
@@ -243,13 +254,24 @@ cdef hybrid_stack_trace(
         to_skip = reader.getSkippedFramesOnMainThread()
     cdef ssize_t first_kept_frame = pidx - to_skip
 
+    # Use the tracked process's Python version, not our own.
+    cdef bint tail_calls_may_be_boundaries = _eval_frame_may_be_inlined(
+        reader.getPythonVersion()
+    )
+    cdef bint is_eval_frame_default
+    cdef bint prev_was_eval_frame_default = False
+
     for native_frame in native_stack:
         symbol = native_frame[0]
         # Check for Python frame boundaries: traditional _PyEval_EvalFrameDefault
-        # or Python 3.14 tail call interpreter LLVM-generated functions
-        is_python_frame_boundary = "_PyEval_EvalFrameDefault" in symbol or (
-            symbol.startswith("_TAIL_CALL_")
+        # or, for some versions, generated _TAIL_CALL_* functions
+        is_eval_frame_default = "_PyEval_EvalFrameDefault" in symbol
+        is_python_frame_boundary = is_eval_frame_default or (
+            tail_calls_may_be_boundaries
+            and not prev_was_eval_frame_default
+            and symbol.startswith("_TAIL_CALL_")
         )
+        prev_was_eval_frame_default = is_eval_frame_default
         if pidx >= 0 and is_python_frame_boundary:
             while True:
                 # If we're not keeping all frames and we've reached the
@@ -276,7 +298,7 @@ cdef hybrid_stack_trace(
         # frames. We've seen this happen on stripped interpreters on Alpine
         # Linux in CI. Presumably this indicates that unwinding failed to
         # symbolify some of the Python frame boundaries (_PyEval_EvalFrameDefault
-        # or Python 3.14 tail call interpreter functions).
+        # or tail call interpreter functions).
         return python_stack
     assert hidx == -1
 
@@ -1735,13 +1757,14 @@ cpdef enum class SymbolicSupport:
     TOTAL = 3
 
 def get_symbolic_support():
+    tail_calls_may_be_boundaries = _eval_frame_may_be_inlined(sys.hexversion)
     locations = unwindHere()
     for location in locations:
         function, file, line = location.split(":")
         # Check for Python frame boundaries: traditional _PyEval_EvalFrameDefault
-        # or Python 3.14 tail call interpreter LLVM-generated functions
+        # or, for some versions, generated _TAIL_CALL_* functions
         is_python_frame_boundary = function == "_PyEval_EvalFrameDefault" or (
-            function.startswith("_TAIL_CALL_") and ".llvm." in function
+            tail_calls_may_be_boundaries and function.startswith("_TAIL_CALL_")
         )
         if not is_python_frame_boundary:
             continue
