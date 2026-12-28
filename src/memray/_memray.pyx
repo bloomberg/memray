@@ -698,11 +698,11 @@ tracker_creation_lock = threading.Lock()
 def _escape_undecodable(s: str) -> str:
     """Escape lone surrogates so the text can be stored as UTF-8 in the capture.
 
-    sys.argv and sys.path can hold surrogate escapes for filesystem bytes that
-    are not valid UTF-8 (``os.fsdecode`` produces them). Converting such a str to
-    the C++ std::string used by the capture header raises UnicodeEncodeError, so
-    the process never starts tracking. Escape the surrogates instead: the capture
-    keeps readable text and tracking starts.
+    sys.argv can hold surrogate escapes for command line bytes that are not
+    valid UTF-8. Converting such a str to the C++ std::string used by the capture
+    header raises UnicodeEncodeError, so the process never starts tracking.
+    Escape the surrogates instead: the command line is only ever shown to a
+    human, so readable text that keeps tracking working is enough.
     """
     try:
         s.encode("utf-8")
@@ -817,9 +817,9 @@ cdef class Tracker:
         # classifying filenames to module names.
         from memray.reporters.module_tools import get_python_path_info
         path_info = get_python_path_info()
-        py_libdest = _escape_undecodable(os.path.abspath(path_info["stdlib"])) if path_info["stdlib"] else ""
-        py_site_packages = [_escape_undecodable(os.path.abspath(p)) for p in path_info["site_packages"]]
-        py_sys_path = [_escape_undecodable(os.path.abspath(p)) for p in path_info["sys_path"]]
+        py_libdest = os.path.abspath(path_info["stdlib"]) if path_info["stdlib"] else ""
+        py_site_packages = [os.path.abspath(p) for p in path_info["site_packages"]]
+        py_sys_path = [os.path.abspath(p) for p in path_info["sys_path"]]
 
         self._native_traces = native_traces
         self._track_object_lifetimes = track_object_lifetimes

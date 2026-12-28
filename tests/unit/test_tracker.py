@@ -71,11 +71,10 @@ def test_rss_from_proc_status_includes_hugetlb_pages():
     )
 
 
-def test_tracker_records_undecodable_argv_and_sys_path(tmpdir, monkeypatch):
+def test_tracker_records_undecodable_argv(tmpdir, monkeypatch):
     # GIVEN
     output = Path(tmpdir) / "test.bin"
     monkeypatch.setattr(sys, "argv", ["memray", "run", "v.py", "\udcff"])
-    monkeypatch.setattr(sys, "path", [str(tmpdir), "/tmp/\udcff"] + sys.path)
 
     # WHEN
     with Tracker(output):

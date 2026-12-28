@@ -1,1 +1,1 @@
-Escape undecodable ``sys.argv`` and ``sys.path`` text instead of failing when tracking starts, so ``memray run`` works when an argument or a path is not valid UTF-8.
+Escape undecodable ``sys.argv`` text instead of failing when tracking starts, so ``memray run`` works when an argument is not valid UTF-8.
