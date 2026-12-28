@@ -15,10 +15,16 @@ from typing import Tuple
 
 from rich.style import Style
 from rich.text import Text
-from textual import binding
+
+from memray._vendoring import enable_vendored_textual
+
+# ruff: noqa: E402
+enable_vendored_textual()
+
 from textual import work
 from textual.app import App
 from textual.app import ComposeResult
+from textual.binding import ActiveBinding
 from textual.binding import Binding
 from textual.color import Color
 from textual.color import Gradient
@@ -26,7 +32,6 @@ from textual.containers import Grid
 from textual.containers import Horizontal
 from textual.containers import Vertical
 from textual.css.query import NoMatches
-from textual.dom import DOMNode
 from textual.reactive import reactive
 from textual.screen import Screen
 from textual.widget import Widget
@@ -38,9 +43,7 @@ from textual.widgets.tree import TreeNode
 
 from memray import AllocationRecord
 from memray._memray import size_fmt
-from memray.reporters._textual_hacks import Bindings
-from memray.reporters._textual_hacks import redraw_footer
-from memray.reporters._textual_hacks import update_key_description
+from memray.reporters._textual import update_key_description
 from memray.reporters.common import format_thread_name
 from memray.reporters.frame_tools import is_cpython_internal
 from memray.reporters.frame_tools import is_frame_from_import_system
@@ -375,7 +378,7 @@ class TreeScreen(Screen[None]):
         else:
             self.import_system_filter = None
 
-        redraw_footer(self.app)
+        self.refresh_bindings()
         self.repopulate_tree(self.query_one(FrameTree))
 
     def action_toggle_uninteresting(self) -> None:
@@ -384,19 +387,16 @@ class TreeScreen(Screen[None]):
         else:
             self.uninteresting_filter = None
 
-        redraw_footer(self.app)
+        self.refresh_bindings()
         self.repopulate_tree(self.query_one(FrameTree))
 
-    def rewrite_bindings(self, bindings: Bindings) -> None:
+    @property
+    def active_bindings(self) -> Dict[str, ActiveBinding]:
+        bindings = super().active_bindings.copy()
         if self.import_system_filter is not None:
             update_key_description(bindings, "i", "Show import system")
         if self.uninteresting_filter is not None:
             update_key_description(bindings, "u", "Show uninteresting")
-
-    @property
-    def active_bindings(self) -> Dict[str, "binding.ActiveBinding"]:
-        bindings = super().active_bindings.copy()
-        self.rewrite_bindings(bindings)
         return bindings
 
 
@@ -411,14 +411,6 @@ class TreeApp(App[None]):
 
     def on_mount(self) -> None:
         self.push_screen(self.tree_screen)
-
-    if hasattr(App, "namespace_bindings"):
-        # Removed in Textual 0.61
-        @property
-        def namespace_bindings(self) -> Dict[str, Tuple[DOMNode, Binding]]:
-            bindings = super().namespace_bindings.copy()  # type: ignore[misc]
-            self.tree_screen.rewrite_bindings(bindings)
-            return bindings  # type: ignore[no-any-return]
 
 
 @functools.lru_cache(maxsize=None)

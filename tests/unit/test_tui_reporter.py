@@ -1,6 +1,8 @@
 import asyncio
 import datetime
+from importlib import metadata
 from io import StringIO
+from pathlib import Path
 from typing import Awaitable
 from typing import Callable
 from typing import Dict
@@ -11,6 +13,8 @@ from typing import Tuple
 from typing import cast
 
 import pytest
+import textual
+from packaging.requirements import Requirement
 from rich import print as rprint
 from textual.app import App
 from textual.coordinate import Coordinate
@@ -434,6 +438,22 @@ class TestGraph:
             "                                                ▌▟",
             "                                                ██",
         )
+
+
+def test_snapshot_plugin_uses_bundled_textual():
+    # The snapshot plugin imports Textual before pytest collects this module.
+    # Distribution metadata alone doesn't tell us which code was loaded.
+    vendor = Path(__file__).resolve().parents[2] / "src/memray/_vendor"
+    assert Path(textual.__file__).resolve().parent == vendor / "textual"
+
+
+def test_bundled_textual_dependencies():
+    # Installing Memray must also install the dependencies of the bundled wheel.
+    def runtime_requirements(package):
+        requirements = map(Requirement, metadata.requires(package) or [])
+        return {r for r in requirements if r.marker is None or r.marker.evaluate()}
+
+    assert runtime_requirements("textual") <= runtime_requirements("memray")
 
 
 @pytest.mark.parametrize("native_traces", [False, True])

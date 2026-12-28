@@ -1,0 +1,1 @@
+Bundle Textual with Memray so changes to the installed Textual version no longer affect the live and tree reporters. Memray now requires Rich 14.2.0 or later.

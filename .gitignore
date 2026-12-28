@@ -48,6 +48,7 @@ var/
 wheels/
 share/python-wheels/
 *.egg-info/
+!/src/memray/_vendor/textual.egg-info/
 .installed.cfg
 *.egg
 MANIFEST

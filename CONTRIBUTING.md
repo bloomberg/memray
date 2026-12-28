@@ -90,6 +90,18 @@ Or to run only the JavaScript tests, you can run:
 make check-js
 ```
 
+### Updating Textual
+
+The live and tree reporters use a private copy of Textual. To update it, set
+`WHEEL` and `SHA256` in `tools/vendor_textual.py` to the wheel URL and SHA-256
+published on PyPI. Run `python3 tools/vendor_textual.py` and commit the regenerated
+`src/memray/_vendor/` directory. No download is needed to build Memray.
+
+Check the new wheel's `Requires-Dist` entries in `textual.egg-info/PKG-INFO`
+against the runtime dependencies in `pyproject.toml`. Run the tree and live
+reporter tests and review any snapshot changes. Pytest puts the bundled wheel
+first on its import path so the snapshot plugin uses the same Textual as Memray.
+
 ## Pull requests
 
 ### Linting your code

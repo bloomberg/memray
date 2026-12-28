@@ -12,22 +12,27 @@ from typing import Any
 from typing import Dict
 from typing import List
 from typing import Optional
-from typing import Tuple
 from typing import cast
 
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
+
+from memray._vendoring import enable_vendored_textual
+
+# ruff: noqa: E402
+enable_vendored_textual()
+
 from textual import events
 from textual import log
 from textual.app import App
 from textual.app import ComposeResult
+from textual.binding import ActiveBinding
 from textual.binding import Binding
 from textual.color import Color
 from textual.color import Gradient
 from textual.containers import Container
 from textual.containers import HorizontalScroll
-from textual.dom import DOMNode
 from textual.message import Message
 from textual.reactive import reactive
 from textual.screen import Screen
@@ -42,9 +47,7 @@ from textual.widgets.data_table import RowKey
 from memray import AllocationRecord
 from memray import SocketReader
 from memray._memray import size_fmt
-from memray.reporters._textual_hacks import Bindings
-from memray.reporters._textual_hacks import redraw_footer
-from memray.reporters._textual_hacks import update_key_description
+from memray.reporters._textual import update_key_description
 from memray.reporters.common import AllocationEntry
 from memray.reporters.common import Location
 from memray.reporters.common import aggregate_allocations
@@ -548,7 +551,7 @@ class TUI(Screen[None]):
     def action_toggle_merge_threads(self) -> None:
         """An action to toggle showing allocations from all threads together."""
         self._merge_threads = not self._merge_threads
-        redraw_footer(self.app)
+        self.refresh_bindings()
         self.app.screen.query_one(AllocationTable).merge_threads = self._merge_threads
         self._populate_header_thread_labels(self.thread_idx)
 
@@ -556,7 +559,7 @@ class TUI(Screen[None]):
         """Toggle pause on keypress"""
         if self.paused or not self.disconnected:
             self.paused = not self.paused
-            redraw_footer(self.app)
+            self.refresh_bindings()
             if not self.paused:
                 self.display_snapshot()
 
@@ -576,7 +579,7 @@ class TUI(Screen[None]):
 
     def watch_disconnected(self) -> None:
         self.update_label()
-        redraw_footer(self.app)
+        self.refresh_bindings()
 
     def watch_paused(self) -> None:
         self.update_label()
@@ -649,8 +652,10 @@ class TUI(Screen[None]):
         body = self.query_one(AllocationTable)
         body.sort_column_id = col_number
 
-    def rewrite_bindings(self, bindings: Bindings) -> None:
-        if "space" in bindings and bindings["space"][1].description == "Pause":
+    @property
+    def active_bindings(self) -> Dict[str, ActiveBinding]:
+        bindings = super().active_bindings.copy()
+        if "space" in bindings and bindings["space"].binding.description == "Pause":
             if self.paused:
                 update_key_description(bindings, "space", "Unpause")
             elif self.disconnected:
@@ -660,11 +665,6 @@ class TUI(Screen[None]):
             bindings.pop("less_than_sign")
             bindings.pop("greater_than_sign")
             update_key_description(bindings, "m", "Unmerge Threads")
-
-    @property
-    def active_bindings(self) -> Dict[str, Any]:
-        bindings = super().active_bindings.copy()
-        self.rewrite_bindings(bindings)
         return bindings
 
 
@@ -759,12 +759,3 @@ class TUIApp(App[None]):
 
     def on_resize(self, event: events.Resize) -> None:
         self.set_class(0 <= event.size.width < 81, "narrow")
-
-    if hasattr(App, "namespace_bindings"):
-        # Removed in Textual 0.61
-        @property
-        def namespace_bindings(self) -> Dict[str, Tuple[DOMNode, Binding]]:
-            bindings = super().namespace_bindings.copy()  # type: ignore[misc]
-            if self.tui:
-                self.tui.rewrite_bindings(bindings)
-            return bindings  # type: ignore[no-any-return]

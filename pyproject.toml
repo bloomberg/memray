@@ -22,8 +22,13 @@ classifiers = [
 ]
 dependencies = [
   "jinja2 >= 2.9",
-  "rich >= 11.2.0",
-  "textual >= 0.41.0",
+  # Runtime dependencies of the bundled Textual wheel.
+  "markdown-it-py[linkify] >= 2.1.0",
+  "mdit-py-plugins",
+  "platformdirs >= 3.6.0, < 5",
+  "pygments >= 2.19.2, < 3",
+  "rich >= 14.2.0",
+  "typing-extensions >= 4.4.0, < 5",
 ]
 dynamic = ["version"]
 
@@ -35,13 +40,12 @@ input = "src/memray/_version.py"
 test = [
   "Cython",
   "greenlet; python_version < '3.15'",
-  "pytest",
+  "pytest >= 8.4",
   "pytest-cov",
   "ipython",
   "scikit-build-core",
   "setuptools",
   "pytest-textual-snapshot >= 1.1.0",
-  "textual >= 0.43, != 0.65.2, != 0.66",
   "packaging",
 ]
 docs = [
@@ -57,13 +61,12 @@ benchmark = ["asv"]
 dev = [
   "Cython",
   "greenlet; python_version < '3.15'",
-  "pytest",
+  "pytest >= 8.4",
   "pytest-cov",
   "ipython",
   "scikit-build-core",
   "setuptools",
   "pytest-textual-snapshot >= 1.1.0",
-  "textual >= 0.43, != 0.65.2, != 0.66",
   "packaging",
   "black",
   "flake8",
@@ -117,7 +120,7 @@ wheel.packages = ["src/memray"]
 wheel.exclude = ["memray/_memray/**"]
 
 [dependency-groups]
-test=['Cython', 'coverage[toml]', "greenlet; python_version < '3.15'", 'pytest', 'pytest-cov', 'ipython', 'scikit-build-core', 'setuptools', 'pkgconfig', 'pytest-textual-snapshot >= 1.1.0', 'textual >= 0.43, != 0.65.2, != 0.66', 'packaging']
+test=['Cython', 'coverage[toml]', "greenlet; python_version < '3.15'", 'pytest >= 8.4', 'pytest-cov', 'ipython', 'scikit-build-core', 'setuptools', 'pkgconfig', 'pytest-textual-snapshot >= 1.1.0', 'packaging']
 docs=['IPython', 'sphinx','sphinx-autobuild', 'sphinx-argparse', 'furo']
 extra=['mypy', 'bump2version','towncrier', 'prek', {include-group = "docs"}]
 
@@ -128,6 +131,7 @@ editable.verbose = false
 cmake.build-type = "Debug"
 
 [tool.ruff]
+extend-exclude = ["src/memray/_vendor"]
 line-length = 88
 fix = true
 
@@ -168,6 +172,8 @@ type = [
 underlines = "-~"
 
 [tool.pytest.ini_options]
+# Ensure pytest-textual-snapshot uses the vendored copy of Textual.
+pythonpath = ["src/memray/_vendor"]
 markers = ["valgrind"]
 xfail_strict = true
 testpaths = ["tests"]
@@ -176,7 +182,8 @@ testpaths = ["tests"]
 ignore = ["src/memray/reporters/templates/assets/*.js"]
 
 [tool.mypy]
-exclude = "tests/integration/(native_extension|multithreaded_extension)/"
+mypy_path = "src/memray/_vendor"
+exclude = "tests/integration/(native_extension|multithreaded_extension)/|src/memray/_vendor/"
 
 [tool.cibuildwheel]
 build = ["cp3{9..15}{t,}-*"]
@@ -269,7 +276,7 @@ plugins = ["Cython.Coverage"]
 source = ["src/memray", "tests/"]
 branch = true
 parallel = true
-omit = ["*__init__.py"]
+omit = ["*__init__.py", "*/memray/_vendor/*"]
 
 [tool.coverage.report]
 skip_covered = true
