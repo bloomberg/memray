@@ -817,7 +817,14 @@ cdef class Tracker:
                 f"Current version: {'.'.join(map(str, sys.version_info[:3]))}"
             )
 
-        cdef cppstring command_line = " ".join(sys.argv)
+        # Our recorded command_line must be valid UTF-8, but there may be
+        # non-UTF-8 arguments in `sys.argv`, which Python will have decoded
+        # with `os.fsdecode` into a `str` that cannot be UTF-8 encoded. Since
+        # command_line is only ever used for human-readable output, we can use
+        # the `backslashreplace` encoding, which will render lone surrogates as
+        # ambiguous `\uXXXX` escape sequences.
+        escaped_command_line = " ".join(sys.argv).encode("utf-8", "backslashreplace")
+        cdef cppstring command_line = escaped_command_line
 
         # Record the traced process's search paths. Reporters will use them for
         # classifying filenames to module names.
