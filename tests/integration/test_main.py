@@ -1548,7 +1548,9 @@ class TestReporterSubCommands:
     @pytest.mark.parametrize("report", ["flamegraph", "table"])
     def test_report_leaks_argument(self, tmp_path, report):
         results_file = write_sample_capture(tmp_path / "result.bin")
-        output_file = tmp_path / "output.html"
+        # Check that reports are written as UTF-8 even in non-UTF-8 locales
+        env = os.environ.copy()
+        env.update({"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"})
 
         # WHEN
         subprocess.run(
@@ -1563,12 +1565,14 @@ class TestReporterSubCommands:
             check=True,
             capture_output=True,
             text=True,
+            env=env,
         )
 
         # THEN
         output_file = tmp_path / f"memray-{report}-result.html"
         assert output_file.exists()
-        output = output_file.read_text()
+        output = output_file.read_text(encoding="utf-8")
+        assert "\N{CRESCENT MOON}" in output  # moon emoji from base.html
         assert "allocate_leaked" in output
         assert "allocate_freed_after_peak" not in output
 
@@ -2151,44 +2155,3 @@ class TestTransformSubCommands:
             ["VALLOC", "1", "2048", "2", "0x2 (worker-2)", "worker;worker.py;0"],
             ["VALLOC", "1", "3072", "3", "0x3 (worker-3)", "worker;worker.py;0"],
         ]
-
-
-@pytest.mark.parametrize("report", ["flamegraph", "table"])
-def test_reports_are_written_as_utf8_in_a_non_utf8_locale(
-    tmp_path, simple_test_file, report
-):
-    # The templates contain non-ASCII characters (the moon emoji) and the
-    # reports declare <meta charset="utf-8">, so the output must be written as
-    # UTF-8 no matter what the process locale is.
-    # GIVEN
-    env = os.environ.copy()
-    env.update({"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"})
-    capture = tmp_path / "output.bin"
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "memray",
-            "run",
-            "-o",
-            str(capture),
-            str(simple_test_file),
-        ],
-        check=True,
-        capture_output=True,
-        env=env,
-        cwd=str(tmp_path),
-    )
-    output = tmp_path / f"{report}.html"
-
-    # WHEN
-    proc = subprocess.run(
-        [sys.executable, "-m", "memray", report, str(capture), "-f", "-o", str(output)],
-        capture_output=True,
-        env=env,
-        cwd=str(tmp_path),
-    )
-
-    # THEN
-    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
-    assert "\U0001f319" in output.read_bytes().decode("utf-8")
