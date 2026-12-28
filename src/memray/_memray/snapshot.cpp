@@ -299,7 +299,7 @@ AggregatedCaptureReaggregator::getSnapshotAllocations(bool merge_threads)
             stack_to_allocation.insert(alloc_it, std::pair(loc_key, snapshot_allocation));
         } else {
             alloc_it->second.allocation.size += record.size;
-            alloc_it->second.allocation.n_allocations += 1;
+            alloc_it->second.allocation.n_allocations += record.n_allocations;
             alloc_it->second.sequence_number =
                     std::min(alloc_it->second.sequence_number, snapshot_allocation.sequence_number);
         }
