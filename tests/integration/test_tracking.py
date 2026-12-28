@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import sysconfig
 import textwrap
 import threading
 import time
@@ -61,7 +62,7 @@ ALLOC_SIZE = 123 * 8
 )
 def test_no_allocations_while_tracking(tmp_path):
     output = tmp_path / "test.bin"
-    with Tracker(output):
+    with Tracker(output, trace_python_allocators=False):
         pass
 
     records = list(FileReader(output).get_allocation_records())
@@ -445,7 +446,7 @@ def test_no_allocations(tmpdir):
         import os
         from memray import Tracker
         output = "{output}"
-        tracker = Tracker(output)
+        tracker = Tracker(output, trace_python_allocators=False)
         with tracker:
             os._exit(0)
     """
@@ -518,7 +519,12 @@ class TestHighWatermark:
             tracking_function()
 
         # WHEN
-        with Tracker(output, native_traces=True, file_format=file_format):
+        with Tracker(
+            output,
+            native_traces=True,
+            file_format=file_format,
+            trace_python_allocators=False,
+        ):
             tracking_function()
 
         # THEN
@@ -938,7 +944,7 @@ class TestHighWatermark:
             test_function()
 
         # WHEN
-        with Tracker(output, file_format=file_format):
+        with Tracker(output, file_format=file_format, trace_python_allocators=False):
             test_function()
 
         # THEN
@@ -971,7 +977,7 @@ class TestHighWatermark:
             test_function()
 
         # WHEN
-        with Tracker(output, file_format=file_format):
+        with Tracker(output, file_format=file_format, trace_python_allocators=False):
             test_function()
 
         # THEN
@@ -987,7 +993,7 @@ class TestHighWatermark:
 
         # GIVEN
         output = tmp_path / "test.bin"
-        with Tracker(output, file_format=file_format):
+        with Tracker(output, file_format=file_format, trace_python_allocators=False):
             # Ensure we have a long enough free buffer for the contiguous
             # mmap's. We also need to make sure the allocation addresses are
             # page-aligned later, and mmap does that for us. We can then use
@@ -1020,7 +1026,7 @@ class TestHighWatermark:
         deallocating several mmap'd areas in one go."""
         # GIVEN
         output = tmp_path / "test.bin"
-        with Tracker(output, file_format=file_format):
+        with Tracker(output, file_format=file_format, trace_python_allocators=False):
             # Ensure we have a long enough free buffer for the contiguous
             # mmap's. We also need to make sure the allocation addresses are
             # page-aligned later, and mmap does that for us. We can then use
@@ -1064,7 +1070,7 @@ class TestHighWatermark:
             test_function()
 
         # WHEN
-        with Tracker(output, file_format=file_format):
+        with Tracker(output, file_format=file_format, trace_python_allocators=False):
             test_function()
 
         # THEN
@@ -1089,7 +1095,7 @@ class TestHighWatermark:
             test_function()
 
         # WHEN
-        with Tracker(output, file_format=file_format):
+        with Tracker(output, file_format=file_format, trace_python_allocators=False):
             test_function()
 
         # THEN
@@ -1300,7 +1306,7 @@ class TestLeaks:
         alloc2 = MemoryAllocator()
         barrier = threading.Barrier(2)
         output = Path(tmpdir) / "test.bin"
-        with Tracker(output, file_format=file_format):
+        with Tracker(output, file_format=file_format, trace_python_allocators=False):
             t1 = threading.Thread(
                 target=allocating_function, args=(alloc1, 2048, barrier)
             )
@@ -1415,7 +1421,7 @@ class TestTemporaryAllocations:
         output = tmp_path / "test.bin"
 
         # WHEN
-        with Tracker(output):
+        with Tracker(output, trace_python_allocators=False):
             for allocator in allocators:
                 allocator.valloc(1024)
             for allocator in reversed(allocators):
@@ -1526,7 +1532,7 @@ class TestTemporaryAllocations:
         alloc2 = MemoryAllocator()
         stop_flag2 = threading.Event()
         output = Path(tmpdir) / "test.bin"
-        with Tracker(output):
+        with Tracker(output, trace_python_allocators=False):
             t1 = threading.Thread(
                 target=allocating_function, args=(alloc1, 2048, stop_flag1)
             )
@@ -1619,7 +1625,7 @@ class TestTemporaryAllocations:
         alloc1 = MemoryAllocator()
         alloc2 = MemoryAllocator()
         output = Path(tmpdir) / "test.bin"
-        with Tracker(output):
+        with Tracker(output, trace_python_allocators=False):
             t1 = threading.Thread(target=thread1_body, args=[alloc1])
             t1.start()
             t2 = threading.Thread(
@@ -1669,7 +1675,7 @@ class TestHeader:
         monkeypatch.setattr(sys, "argv", ["python", "-m", "pytest"])
         with run_without_tracer():
             start_time = datetime.datetime.now().astimezone()
-            with Tracker(output):
+            with Tracker(output, trace_python_allocators=False):
                 for _ in range(100):
                     allocator.valloc(1024)
             end_time = datetime.datetime.now().astimezone()
@@ -1700,7 +1706,7 @@ class TestHeader:
 
         monkeypatch.setattr(sys, "argv", ["python", "-m", "pytest"])
         start_time = datetime.datetime.now().astimezone()
-        with Tracker(output):
+        with Tracker(output, trace_python_allocators=False):
             for _ in range(100):
                 allocator.valloc(1024)
         end_time = datetime.datetime.now().astimezone()
@@ -1749,13 +1755,65 @@ class TestHeader:
             """
         )
 
-        subprocess.run([sys.executable, "-c", subprocess_code], timeout=5, env=env)
+        subprocess.run(
+            [sys.executable, "-c", subprocess_code], timeout=5, env=env, check=True
+        )
 
         reader = FileReader(output)
         metadata = reader.metadata
 
         # THEN
         assert metadata.python_allocator == allocator_name
+        assert metadata.trace_python_allocators == allocator.startswith("mimalloc")
+
+    @pytest.mark.parametrize(
+        "allocator, expected_allocator, expected_trace",
+        [
+            (None, "unknown", bool(sysconfig.get_config_var("Py_GIL_DISABLED"))),
+            ("malloc", "unknown", False),
+            ("pymalloc", "unknown", False),
+            ("mimalloc", "mimalloc", True),
+            ("mimalloc_debug", "mimalloc debug", True),
+        ],
+    )
+    def test_default_trace_python_allocators_with_tracemalloc(
+        self, allocator, expected_allocator, expected_trace, tmpdir
+    ):
+        # GIVEN
+        output = Path(tmpdir) / "test.bin"
+        env = os.environ.copy()
+        if allocator is None:
+            env.pop("PYTHONMALLOC", None)
+        else:
+            env["PYTHONMALLOC"] = allocator
+            if subprocess.run([sys.executable, "-cpass"], env=env).returncode != 0:
+                pytest.skip(
+                    f"This interpreter doesn't support PYTHONMALLOC={allocator}"
+                )
+
+        # WHEN
+        subprocess_code = textwrap.dedent(
+            f"""
+            from memray import Tracker
+
+            with Tracker('{output}'):
+                pass
+            """
+        )
+
+        subprocess.run(
+            [sys.executable, "-X", "tracemalloc", "-c", subprocess_code],
+            timeout=5,
+            env=env,
+            check=True,
+        )
+
+        reader = FileReader(output)
+        metadata = reader.metadata
+
+        # THEN
+        assert metadata.python_allocator == expected_allocator
+        assert metadata.trace_python_allocators == expected_trace
 
 
 def test_pymalloc_with_python_stack_traces(tmp_path):
@@ -1855,7 +1913,7 @@ class TestMemorySnapshots:
         output = tmp_path / "test.bin"
 
         # WHEN
-        with Tracker(output):
+        with Tracker(output, trace_python_allocators=False):
             for _ in range(2):
                 allocator.valloc(ALLOC_SIZE)
                 time.sleep(0.11)
@@ -1884,7 +1942,7 @@ class TestMemorySnapshots:
         output = tmp_path / "test.bin"
 
         # WHEN
-        with Tracker(output):
+        with Tracker(output, trace_python_allocators=False):
             elements = fill_cpp_vector(2 << 10)
 
         # THEN
@@ -1908,7 +1966,7 @@ class TestMemorySnapshots:
         output = tmp_path / "test.bin"
 
         # WHEN
-        with Tracker(output):
+        with Tracker(output, trace_python_allocators=False):
             elements = fill_cpp_vector(2 << 10)
 
         # THEN

@@ -124,11 +124,16 @@ namespace memray::intercept {
 template<PyMemAllocatorDomain D>
 static PyMemAllocatorEx s_orig_pymalloc_allocator;
 
+static std::atomic<bool> s_pymalloc_tracing_enabled{false};
+
 template<PyMemAllocatorDomain D>
 static void*
 pymalloc_malloc(void*, size_t size) noexcept
 {
     auto& alloc = s_orig_pymalloc_allocator<D>;
+    if (!s_pymalloc_tracing_enabled.load(std::memory_order_relaxed)) {
+        return alloc.malloc(alloc.ctx, size);
+    }
     void* ptr;
     {
         tracking_api::RecursionGuard guard;
@@ -143,6 +148,9 @@ static void*
 pymalloc_realloc(void*, void* ptr, size_t size) noexcept
 {
     auto& alloc = s_orig_pymalloc_allocator<D>;
+    if (!s_pymalloc_tracing_enabled.load(std::memory_order_relaxed)) {
+        return alloc.realloc(alloc.ctx, ptr, size);
+    }
     void* ret;
     {
         tracking_api::RecursionGuard guard;
@@ -162,6 +170,9 @@ static void*
 pymalloc_calloc(void*, size_t nelem, size_t size) noexcept
 {
     auto& alloc = s_orig_pymalloc_allocator<D>;
+    if (!s_pymalloc_tracing_enabled.load(std::memory_order_relaxed)) {
+        return alloc.calloc(alloc.ctx, nelem, size);
+    }
     void* ptr;
     {
         tracking_api::RecursionGuard guard;
@@ -176,6 +187,10 @@ static void
 pymalloc_free(void*, void* ptr) noexcept
 {
     auto& alloc = s_orig_pymalloc_allocator<D>;
+    if (!s_pymalloc_tracing_enabled.load(std::memory_order_relaxed)) {
+        alloc.free(alloc.ctx, ptr);
+        return;
+    }
     {
         tracking_api::RecursionGuard guard;
         alloc.free(alloc.ctx, ptr);
@@ -617,14 +632,28 @@ registerPymallocHooks() noexcept
     registerPymallocHook<PYMEM_DOMAIN_RAW>();
     registerPymallocHook<PYMEM_DOMAIN_MEM>();
     registerPymallocHook<PYMEM_DOMAIN_OBJ>();
+    intercept::s_pymalloc_tracing_enabled.store(true, std::memory_order_release);
 }
 
 void
 unregisterPymallocHooks() noexcept
 {
+    intercept::s_pymalloc_tracing_enabled.store(false, std::memory_order_release);
     PyMem_SetAllocator(PYMEM_DOMAIN_RAW, &intercept::s_orig_pymalloc_allocator<PYMEM_DOMAIN_RAW>);
     PyMem_SetAllocator(PYMEM_DOMAIN_MEM, &intercept::s_orig_pymalloc_allocator<PYMEM_DOMAIN_MEM>);
     PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &intercept::s_orig_pymalloc_allocator<PYMEM_DOMAIN_OBJ>);
+}
+
+void
+enablePymallocTracing() noexcept
+{
+    intercept::s_pymalloc_tracing_enabled.store(true, std::memory_order_release);
+}
+
+void
+disablePymallocTracing() noexcept
+{
+    intercept::s_pymalloc_tracing_enabled.store(false, std::memory_order_release);
 }
 
 }  // namespace memray::hooks

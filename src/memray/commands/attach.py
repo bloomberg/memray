@@ -447,6 +447,11 @@ class AttachCommand(_DebuggerCommand):
         if args.aggregate and not args.output:
             parser.error("Can't use aggregated mode without an output file.")
 
+        trace_python_allocators = (
+            f" trace_python_allocators={args.trace_python_allocators},"
+            if args.trace_python_allocators is not None
+            else ""
+        )
         file_format = (
             "file_format=memray.FileFormat.AGGREGATED_ALLOCATIONS"
             if args.aggregate
@@ -457,7 +462,7 @@ class AttachCommand(_DebuggerCommand):
             f"memray.Tracker(destination=memray.{destination!r},"
             f" native_traces={args.native},"
             f" follow_fork={args.follow_fork},"
-            f" trace_python_allocators={args.trace_python_allocators},"
+            f"{trace_python_allocators}"
             f"{file_format})"
         )
 
