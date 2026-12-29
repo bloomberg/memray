@@ -1,0 +1,1 @@
+Hide frames from Memray's own extension module, like our ``dlopen`` hook, from native stack traces in reports.
