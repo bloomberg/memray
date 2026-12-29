@@ -1,0 +1,1 @@
+Fix ``%%memray_flamegraph`` changing the values of multi-line strings in the profiled cell. Tracebacks from the cell now show the right line numbers, ``from __future__`` imports in the cell work, and profiling a cell no longer adds names to the user's namespace.
