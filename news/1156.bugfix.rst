@@ -1,1 +1,0 @@
-Expand ``~`` in the ``--output`` path before checking whether the file exists, so a report no longer overwrites an existing file without ``--force``.

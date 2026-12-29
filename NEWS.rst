@@ -8,6 +8,29 @@ Changelog
 
 .. towncrier release notes start
 
+memray 1.21.1 (2026-12-29)
+--------------------------
+
+Features
+~~~~~~~~
+
+- Improve the startup time of live mode TUIs. (#1127)
+
+
+Bug Fixes
+~~~~~~~~~
+
+- Fix incorrect ``--native`` mode stacks for captures from Python interpreters that use the optional tail-calling interpreter. (#1148)
+- Fixed ``Invalid record type`` error when reading uncompressed capture files from killed processes with trailing zero padding. (#1151)
+- Fix allocation counts being too low when reading ``--aggregate`` capture files, for example when allocations from several threads are merged. (#1153)
+- Expand ``~`` in the ``--output`` path before checking whether the file exists, so a report no longer overwrites an existing file without ``--force``. (#1156)
+- Fix a race that could make ``memray run --live-remote`` ignore a Ctrl-C pressed just as it started waiting for ``memray live`` to connect. (#1138)
+- Start the ``memray live`` view duration when the viewer connects, instead of counting from when the TUI module was imported. (#1157)
+- Write ``memray flamegraph`` and ``memray table`` output files as UTF-8 even in non-UTF-8 locales. (#1155)
+- Fix programs hanging under Memray when a thread name contains a lone surrogate. Such characters are now shown escaped in reports. (#1152)
+- Escape undecodable ``sys.argv`` text instead of failing when tracking starts, so ``memray run`` works when an argument is not valid UTF-8. (#1154)
+
+
 memray 1.21.0 (2026-11-26)
 --------------------------
 

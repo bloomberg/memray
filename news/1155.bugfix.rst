@@ -1,1 +1,0 @@
-Write ``memray flamegraph`` and ``memray table`` output files as UTF-8 even in non-UTF-8 locales.
