@@ -1,1 +1,0 @@
-Start the ``memray live`` view duration when the viewer connects, instead of counting from when the TUI module was imported.

@@ -1,1 +1,0 @@
-Fix allocation counts being too low when reading ``--aggregate`` capture files, for example when allocations from several threads are merged.
