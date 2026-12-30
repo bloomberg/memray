@@ -201,6 +201,97 @@ def test_write_basic_records(tmp_path):
     assert records == expected_records
 
 
+def test_allocation_record_encoding_boundaries(tmp_path):
+    """Round-trip allocation records that exercise cache, varint, and thread edges."""
+    output_file = tmp_path / "allocation_encoding.memray"
+    writer = RecordWriterTestHarness(str(output_file), native_traces=True)
+
+    # Cache miss with one-byte size and native-frame varints.
+    assert writer.write_allocation_record(1, 0x1000, 63, AllocatorType.MALLOC, 63)
+    # Cache hit plus a simple deallocator: no native id or size payload.
+    assert writer.write_allocation_record(1, 0x1000, 0, AllocatorType.PYMALLOC_FREE)
+    # Uncommon allocator, multi-byte varints, and a large pointer delta.
+    assert writer.write_allocation_record(
+        1, 0x7ABCDEF0, 1 << 20, AllocatorType.POSIX_MEMALIGN, 1 << 20
+    )
+    # Negative pointer and native-frame deltas after the large values above.
+    assert writer.write_allocation_record(1, 0x2000, 128, AllocatorType.MALLOC, 1)
+    # Widest current payload for the host pointer width: cache miss, uncommon allocator, large varints.
+    is_64bit = sys.maxsize > 2**32
+    large_address = 0x7FFFFFFFFFFFFFF8 if is_64bit else 0x7FFFFFF8
+    large_size = ((1 << 63) - 8) if is_64bit else ((1 << 31) - 8)
+    large_native_frame_id = ((1 << 35) + 17) if is_64bit else ((1 << 28) + 17)
+    assert writer.write_allocation_record(
+        1,
+        large_address,
+        large_size,
+        AllocatorType.POSIX_MEMALIGN,
+        large_native_frame_id,
+    )
+    # Context switches stay outside the allocation payload.
+    assert writer.write_allocation_record(2, 0x3000, 256, AllocatorType.MALLOC, 2)
+    # Revisit an earlier cached pointer on the new thread.
+    assert writer.write_allocation_record(2, 0x3000, 0, AllocatorType.FREE)
+    assert writer.write_trailer()
+
+    _, records = parse_capture_file(output_file)
+    expected_parse_output = f"""
+        CONTEXT_SWITCH tid=1
+        ALLOCATION address=0x1000 size=63 allocator=malloc native_frame_id=63
+        ALLOCATION address=0x1000 size=0 allocator=pymalloc_free native_frame_id=0
+        ALLOCATION address=0x7abcdef0 size=1048576 allocator=posix_memalign native_frame_id=1048576
+        ALLOCATION address=0x2000 size=128 allocator=malloc native_frame_id=1
+        ALLOCATION address={large_address:#x} size={large_size} allocator=posix_memalign native_frame_id={large_native_frame_id}
+        CONTEXT_SWITCH tid=2
+        ALLOCATION address=0x3000 size=256 allocator=malloc native_frame_id=2
+        ALLOCATION address=0x3000 size=0 allocator=free native_frame_id=0
+        TRAILER
+    """
+    expected_records = textwrap.dedent(expected_parse_output).strip().splitlines()
+    assert records == expected_records
+
+    with FileReader(output_file) as reader:
+        allocations = list(reader.get_allocation_records())
+
+    assert [
+        (record.tid, record.address, record.size, record.allocator)
+        for record in allocations
+    ] == [
+        (1, 0x1000, 63, AllocatorType.MALLOC),
+        (1, 0x1000, 0, AllocatorType.PYMALLOC_FREE),
+        (1, 0x7ABCDEF0, 1 << 20, AllocatorType.POSIX_MEMALIGN),
+        (1, 0x2000, 128, AllocatorType.MALLOC),
+        (1, large_address, large_size, AllocatorType.POSIX_MEMALIGN),
+        (2, 0x3000, 256, AllocatorType.MALLOC),
+        (2, 0x3000, 0, AllocatorType.FREE),
+    ]
+
+
+def test_allocation_record_encoding_without_native_traces(tmp_path):
+    output_file = tmp_path / "allocation_encoding_no_native.memray"
+    writer = RecordWriterTestHarness(str(output_file), native_traces=False)
+
+    assert writer.write_allocation_record(1, 0x1000, 64, AllocatorType.MALLOC, 99)
+    assert writer.write_allocation_record(1, 0x1000, 64, AllocatorType.REALLOC, 99)
+    assert writer.write_allocation_record(
+        1, 0xABCDEF00, 1 << 28, AllocatorType.MMAP, 99
+    )
+    assert writer.write_allocation_record(1, 0xABCDEF00, 0, AllocatorType.MUNMAP)
+    assert writer.write_trailer()
+
+    with FileReader(output_file) as reader:
+        allocations = list(reader.get_allocation_records())
+
+    assert [
+        (record.address, record.size, record.allocator) for record in allocations
+    ] == [
+        (0x1000, 64, AllocatorType.MALLOC),
+        (0x1000, 64, AllocatorType.REALLOC),
+        (0xABCDEF00, 1 << 28, AllocatorType.MMAP),
+        (0xABCDEF00, 0, AllocatorType.MUNMAP),
+    ]
+
+
 def test_snapshot_allocations_preserve_capture_order(tmp_path):
     output_file = tmp_path / "ordered.memray"
     writer = RecordWriterTestHarness(str(output_file))

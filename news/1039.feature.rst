@@ -1,0 +1,1 @@
+Speed up allocation-record writing by encoding each record into a stack buffer and emitting it with a single sink write.
