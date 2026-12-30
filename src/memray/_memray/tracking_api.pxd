@@ -35,6 +35,9 @@ cdef extern from "tracking_api.h" namespace "memray::tracking_api":
         Tracker* getTracker()
 
         @staticmethod
+        bool hasInheritedTracker()
+
+        @staticmethod
         void beginTrackingGreenlets() except+
 
         @staticmethod

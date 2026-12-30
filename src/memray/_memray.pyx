@@ -868,7 +868,7 @@ cdef class Tracker:
     def __enter__(self):
         cdef unique_ptr[RecordWriter] writer
         with tracker_creation_lock:
-            if NativeTracker.getTracker() != NULL:
+            if NativeTracker.getTracker() != NULL or NativeTracker.hasInheritedTracker():
                 raise RuntimeError("No more than one Tracker instance can be active at the same time")
 
             if self._writer == NULL:

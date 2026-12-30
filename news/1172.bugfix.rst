@@ -1,0 +1,1 @@
+Fix corruption of the capture file when a thread is started in a forked child before Memray's own at-fork callback has run, for example by another library's callback after ``memray attach``. Also fix a hang on exit of children created by calling ``fork`` from C.

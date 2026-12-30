@@ -607,6 +607,7 @@ std::unique_ptr<TrackerMutex> Tracker::s_mutex(new TrackerMutex);
 pthread_key_t Tracker::s_native_unwind_vector_key;
 std::unique_ptr<Tracker> Tracker::s_instance_owner;
 std::atomic<Tracker*> Tracker::s_instance = nullptr;
+Tracker* Tracker::s_inherited_instance = nullptr;
 
 PythonStackTracker::LazilyEmittedFrame::LazilyEmittedFrame(PyFrameObject* frame)
 {
@@ -1063,8 +1064,18 @@ Tracker::parentFork()
 }
 
 void
-Tracker::childFork()
+Tracker::detachInChild()
 {
+    // This runs inside of fork(), and so before any callbacks registered with
+    // os.register_at_fork(). If one of those starts a thread before childFork
+    // runs, that thread must not find the inherited tracker still active, or
+    // it would write to the output file that our parent process is still using.
+    // Note: it isn't safe to allocate memory here.
+    if (Tracker* tracker = s_instance) {
+        s_inherited_instance = tracker;
+        Tracker::deactivate();
+    }
+
     // Intentionally leak any old tracker. Its destructor cannot be called,
     // because it would try to destroy mutexes that might be locked by threads
     // that no longer exist, and to join a background thread that no longer
@@ -1072,14 +1083,21 @@ Tracker::childFork()
     // longer owns. Note that d_instance_owner is always set after d_instance
     // and unset before d_instance.
     (void)s_instance_owner.release();
+}
+
+void
+Tracker::childFork()
+{
+    // Normally already done by our pthread_atfork handler.
+    detachInChild();
 
     // Likewise, leak our old mutex, and re-create it.
     (void)s_mutex.release();
     s_mutex.reset(new TrackerMutex);
 
-    // Save a reference to the old tracker (if any), then unset our singleton.
-    Tracker* old_tracker = s_instance;
-    Tracker::deactivate();
+    // Take the tracker that was active when we forked, if any.
+    Tracker* old_tracker = s_inherited_instance;
+    s_inherited_instance = nullptr;
 
     // If we inherited an active tracker, try to clone its record writer.
     std::unique_ptr<RecordWriter> new_writer;
@@ -1504,6 +1522,7 @@ PyObject*
 Tracker::destroyTracker()
 {
     // Note: the GIL is used for synchronization of the singleton
+    s_inherited_instance = nullptr;
     s_instance_owner.reset();
     Py_RETURN_NONE;
 }
@@ -1512,6 +1531,12 @@ Tracker*
 Tracker::getTracker()
 {
     return s_instance;
+}
+
+bool
+Tracker::hasInheritedTracker()
+{
+    return s_inherited_instance != nullptr;
 }
 
 // Trace Function interface
@@ -1570,7 +1595,7 @@ set_up_pthread_fork_handlers()
         // On macOS the recursion guard uses pthread TLS keys, so we
         // need to create those keys before we install our handlers.
         RecursionGuard::initialize();
-        pthread_atfork(&Tracker::prepareFork, &Tracker::parentFork, NULL);
+        pthread_atfork(&Tracker::prepareFork, &Tracker::parentFork, &Tracker::detachInChild);
     });
 }
 
