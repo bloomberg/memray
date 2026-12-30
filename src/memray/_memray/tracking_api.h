@@ -284,6 +284,10 @@ class Tracker
     static PyObject* destroyTracker();
     static Tracker* getTracker();
 
+    // Whether we're in a forked child that inherited an active tracker which
+    // `childFork` hasn't dealt with yet. No new tracker can be created then.
+    static bool hasInheritedTracker();
+
     // Allocation tracking interface
     __attribute__((always_inline)) inline static void
     trackAllocation(void* ptr, size_t size, hooks::Allocator func)
@@ -441,6 +445,7 @@ class Tracker
 
     static void prepareFork();
     static void parentFork();
+    static void detachInChild();
     static void childFork();
     std::unordered_set<PyObject*> getSurvivingObjects();
 
@@ -476,6 +481,7 @@ class Tracker
     static pthread_key_t s_native_unwind_vector_key;
     static std::unique_ptr<Tracker> s_instance_owner;
     static std::atomic<Tracker*> s_instance;
+    static Tracker* s_inherited_instance;
 
     std::shared_ptr<RecordWriter> d_writer;
     FrameTree d_native_trace_tree;
